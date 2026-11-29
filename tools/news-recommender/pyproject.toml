@@ -1,9 +1,9 @@
 [project]
 name = "tokuly-news-recommender"
 version = "0.1.0"
-description = "Offline transformer experiments for Tokuly news recommendations"
+description = "Offline Transformer fine-tuning experiments for Tokuly news recommendations"
 requires-python = ">=3.11,<3.15"
-dependencies = ["torch>=2.15,<3", "transformers>=4.51,<5"]
+dependencies = ["accelerate>=1,<2", "torch>=2.15,<3", "torchmetrics>=1.8,<2", "transformers>=4.51,<5"]
 
 [tool.uv]
 package = false

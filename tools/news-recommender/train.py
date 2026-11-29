@@ -1,306 +1,364 @@
 #!/usr/bin/env python3
-"""Train a small next-article Transformer from a local interaction export."""
+"""Fine-tune a text Transformer to rank next-article candidates on public data."""
 
 from __future__ import annotations
 
 import argparse
-import csv
 import json
-import math
 import random
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
 
 import torch
-from torch import Tensor, nn
-
-PAD = 0
+from torch.utils.data import Dataset
+from torchmetrics.retrieval import RetrievalMRR, RetrievalNormalizedDCG, RetrievalRecall
+from transformers import AutoModelForSequenceClassification, AutoTokenizer, Trainer, TrainingArguments
 
 
 @dataclass(frozen=True)
-class Event:
-    user_id: str
-    item_id: str
-    timestamp: float
+class Article:
+    outlet: str
+    categories: tuple[str, ...]
+    published_at: float
+
+    @property
+    def features(self) -> str:
+        return " [SEP] ".join(part for part in (self.outlet, *self.categories) if part)
+
+
+@dataclass(frozen=True)
+class Interaction:
+    occurred_at: float
+    article_id: str
 
 
 @dataclass(frozen=True)
 class Example:
-    history: list[int]
-    target: int
+    history: str
+    article_id: str
+    article_features: str
+    label: int
+    group: int
 
 
-def timestamp(value: str) -> float:
-    try:
+def read_json(path: Path):
+    raw = path.read_bytes()
+    errors: list[Exception] = []
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return json.loads(raw.decode(encoding))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            errors.append(error)
+    raise ValueError(f"{path} is not valid UTF-8 or Windows-1252 JSON") from errors[-1]
+
+
+def read_articles(path: Path) -> dict[str, Article]:
+    rows = read_json(path)
+    if not isinstance(rows, list):
+        raise ValueError(f"{path} must contain a JSON array")
+    articles: dict[str, Article] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        article_id = str(row.get("articleId") or "").strip()
+        outlet = str(row.get("outlet") or "").strip()
+        categories: list[str] = []
+        for field in ("primaryCategory", "subCategories"):
+            value = row.get(field)
+            if isinstance(value, str) and value.strip():
+                categories.append(value.strip())
+            elif isinstance(value, list):
+                categories.extend(item.strip() for item in value if isinstance(item, str) and item.strip())
+        if article_id and (outlet or categories):
+            try:
+                published_at = timestamp(row.get("datePublished"))
+            except (ValueError, OverflowError):
+                continue
+            articles[article_id] = Article(outlet, tuple(categories), published_at)
+    return articles
+
+
+def timestamp(value: object) -> float:
+    if isinstance(value, (int, float)):
         return float(value)
+    text = str(value or "").strip()
+    try:
+        return float(text)
     except ValueError:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.timestamp()
 
 
-def read_events(path: Path) -> dict[str, list[Event]]:
-    by_user: dict[str, list[Event]] = defaultdict(list)
-    with path.open(newline="", encoding="utf-8") as source:
-        reader = csv.DictReader(source)
-        required = {"user_id", "item_id", "timestamp"}
-        if not reader.fieldnames or not required.issubset(reader.fieldnames):
-            raise ValueError("CSV needs user_id, item_id, and timestamp columns")
-        for row in reader:
-            user_id = (row["user_id"] or "").strip()
-            item_id = (row["item_id"] or "").strip()
-            if not user_id or not item_id:
-                continue
-            by_user[user_id].append(Event(user_id, item_id, timestamp(row["timestamp"] or "")))
-
-    # The current news_clicks table has one row per user/article, so a user
-    # cannot contribute duplicate items. Keep the newest row if an export has
-    # repeated events, matching that table's last_clicked_at semantics.
-    sequences: dict[str, list[Event]] = {}
-    for user_id, events in by_user.items():
-        newest: dict[str, Event] = {}
-        for event in events:
-            if event.item_id not in newest or event.timestamp > newest[event.item_id].timestamp:
-                newest[event.item_id] = event
-        sequences[user_id] = sorted(newest.values(), key=lambda event: (event.timestamp, event.item_id))
-    return sequences
-
-
-def split_sequences(
-    sequences: dict[str, list[Event]], item_index: dict[str, int], max_length: int
-) -> tuple[list[Example], list[Example], Counter[int], int]:
-    train: list[Example] = []
-    validation: list[Example] = []
-    popularity: Counter[int] = Counter()
-    cold_start_validation_users = 0
-
-    for events in sequences.values():
-        if len(events) < 3:
+def read_sequences(path: Path, articles: dict[str, Article]) -> dict[str, list[Interaction]]:
+    rows = read_json(path)
+    if not isinstance(rows, list):
+        raise ValueError(f"{path} must contain a JSON array")
+    events: dict[str, list[Interaction]] = defaultdict(list)
+    for row in rows:
+        if not isinstance(row, dict):
             continue
-        train_items = [item_index[event.item_id] for event in events[:-1]]
-        popularity.update(train_items)
-        for target_offset in range(1, len(train_items)):
-            history = train_items[max(0, target_offset - max_length) : target_offset]
-            train.append(Example(history, train_items[target_offset]))
-        validation_target = item_index.get(events[-1].item_id)
-        if validation_target is None:
-            cold_start_validation_users += 1
-        else:
-            validation.append(Example(train_items[-max_length:], validation_target))
+        user_id = str(row.get("informfully_id") or "").strip()
+        article_id = str(row.get("articleId") or "").strip()
+        if not user_id or article_id not in articles:
+            continue
+        occurred_at = timestamp(row.get("createdAt") or row.get("date"))
+        if articles[article_id].published_at > occurred_at:
+            continue
+        events[user_id].append(Interaction(occurred_at, article_id))
+    return {
+        user_id: sorted(user_events, key=lambda event: (event.occurred_at, event.article_id))
+        for user_id, user_events in events.items()
+    }
 
-    return train, validation, popularity, cold_start_validation_users
+
+def article_history(article_ids: list[str], articles: dict[str, Article], max_history: int) -> str:
+    return " [SEP] ".join(articles[article_id].features for article_id in article_ids[-max_history:])
 
 
-class NextArticleTransformer(nn.Module):
-    def __init__(self, item_count: int, max_length: int, width: int, layers: int, heads: int) -> None:
-        super().__init__()
-        self.max_length = max_length
-        self.items = nn.Embedding(item_count, width, padding_idx=PAD)
-        self.positions = nn.Embedding(max_length, width)
-        layer = nn.TransformerEncoderLayer(
-            d_model=width,
-            nhead=heads,
-            dim_feedforward=width * 4,
-            dropout=0.1,
-            batch_first=True,
-            norm_first=True,
-            activation="gelu",
+def sample_negatives(
+    candidates: list[str],
+    publication_times: list[float],
+    articles: dict[str, Article],
+    available_at: float,
+    consumed: set[str],
+    count: int,
+    rng: random.Random,
+) -> list[str]:
+    available_count = bisect_right(publication_times, available_at)
+    consumed_available_count = sum(articles[article_id].published_at <= available_at for article_id in consumed)
+    wanted = min(count, max(available_count - consumed_available_count, 0))
+    selected: list[str] = []
+    selected_ids: set[str] = set()
+    attempts = 0
+    while len(selected) < wanted and attempts < max(100, wanted * 100):
+        article_id = candidates[rng.randrange(available_count)]
+        if article_id not in consumed and article_id not in selected_ids:
+            selected.append(article_id)
+            selected_ids.add(article_id)
+        attempts += 1
+    if len(selected) < wanted:
+        for article_id in candidates[:available_count]:
+            if article_id not in consumed and article_id not in selected_ids:
+                selected.append(article_id)
+                if len(selected) == wanted:
+                    break
+    return selected
+
+
+def build_examples(
+    sequences: dict[str, list[Interaction]],
+    articles: dict[str, Article],
+    *,
+    max_history: int,
+    max_train_positives: int,
+    max_valid_users: int,
+    negatives_per_positive: int,
+    validation_negatives: int,
+    seed: int,
+) -> tuple[list[Example], list[Example], Counter[str]]:
+    rng = random.Random(seed)
+    published = sorted((article.published_at, article_id) for article_id, article in articles.items())
+    publication_times = [published_at for published_at, _ in published]
+    published_ids = [article_id for _, article_id in published]
+    training_positives: list[tuple[str, str, set[str], float]] = []
+    validation_users: list[tuple[str, str, set[str], float]] = []
+    popularity: Counter[str] = Counter()
+
+    for user_id, events in sorted(sequences.items()):
+        sequence = [event.article_id for event in events]
+        if len(sequence) < 3:
+            continue
+        training_events = events[:-1]
+        training_items = [event.article_id for event in training_events]
+        popularity.update(training_items)
+        for offset in range(1, len(training_events)):
+            history = article_history(training_items[:offset], articles, max_history)
+            # A training example may only exclude the prefix and its target.
+            # Excluding later clicks would let future behavior affect negatives.
+            consumed_prefix = set(training_items[: offset + 1])
+            target_event = training_events[offset]
+            training_positives.append(
+                (history, target_event.article_id, consumed_prefix, target_event.occurred_at)
+            )
+        consumed = set(sequence)
+        validation_event = events[-1]
+        validation_users.append(
+            (
+                article_history(training_items, articles, max_history),
+                validation_event.article_id,
+                consumed,
+                validation_event.occurred_at,
+            )
         )
-        self.encoder = nn.TransformerEncoder(layer, num_layers=layers, enable_nested_tensor=False)
-        self.norm = nn.LayerNorm(width)
-        self.output = nn.Linear(width, item_count)
 
-    def forward(self, item_ids: Tensor) -> Tensor:
-        padding = item_ids.eq(PAD)
-        positions = torch.arange(item_ids.shape[1], device=item_ids.device).unsqueeze(0)
-        encoded = self.encoder(self.items(item_ids) + self.positions(positions), src_key_padding_mask=padding)
-        last = item_ids.ne(PAD).sum(dim=1).sub(1).clamp_min(0)
-        state = encoded[torch.arange(item_ids.shape[0], device=item_ids.device), last]
-        return self.output(self.norm(state))
+    if max_train_positives:
+        rng.shuffle(training_positives)
+        training_positives = training_positives[:max_train_positives]
+    rng.shuffle(validation_users)
+    validation_users = validation_users[:max_valid_users] if max_valid_users else validation_users
 
+    training: list[Example] = []
+    for history, positive_id, consumed, available_at in training_positives:
+        training.append(Example(history, positive_id, articles[positive_id].features, 1, -1))
+        for negative_id in sample_negatives(
+            published_ids, publication_times, articles, available_at, consumed, negatives_per_positive, rng
+        ):
+            training.append(Example(history, negative_id, articles[negative_id].features, 0, -1))
 
-def batches(examples: list[Example], batch_size: int, max_length: int, shuffle: bool) -> Iterable[list[Example]]:
-    order = list(range(len(examples)))
-    if shuffle:
-        random.shuffle(order)
-    for start in range(0, len(order), batch_size):
-        yield [examples[index] for index in order[start : start + batch_size]]
-
-
-def tensors(batch: list[Example], max_length: int, device: torch.device) -> tuple[Tensor, Tensor]:
-    width = min(max_length, max(len(example.history) for example in batch))
-    inputs = torch.full((len(batch), width), PAD, dtype=torch.long)
-    targets = torch.empty(len(batch), dtype=torch.long)
-    for row, example in enumerate(batch):
-        history = example.history[-width:]
-        inputs[row, : len(history)] = torch.tensor(history, dtype=torch.long)
-        targets[row] = example.target
-    return inputs.to(device), targets.to(device)
+    validation: list[Example] = []
+    for group, (history, positive_id, consumed, available_at) in enumerate(validation_users):
+        validation.append(Example(history, positive_id, articles[positive_id].features, 1, group))
+        for negative_id in sample_negatives(
+            published_ids, publication_times, articles, available_at, consumed, validation_negatives, rng
+        ):
+            validation.append(Example(history, negative_id, articles[negative_id].features, 0, group))
+    return training, validation, popularity
 
 
-def ranking_metrics(
-    model: NextArticleTransformer,
-    examples: list[Example],
-    item_count: int,
-    max_length: int,
-    device: torch.device,
-    k: int,
-    popularity: Counter[int] | None = None,
-) -> dict[str, float]:
-    if not examples:
-        return {f"recall@{k}": 0.0, f"ndcg@{k}": 0.0}
+class RankingDataset(Dataset):
+    def __init__(self, examples: list[Example]):
+        self.examples = examples
 
-    recalls: list[float] = []
-    discounts: list[float] = []
-    if popularity is not None:
-        scores = torch.zeros(item_count, dtype=torch.float32)
-        for item, count in popularity.items():
-            scores[item] = float(count)
-        scores = scores.to(device)
+    def __len__(self) -> int:
+        return len(self.examples)
 
-    model.eval()
-    with torch.inference_mode():
-        for batch in batches(examples, 256, max_length, shuffle=False):
-            inputs, targets = tensors(batch, max_length, device)
-            scores = scores.expand(len(batch), -1).clone() if popularity is not None else model(inputs)
-            scores[:, PAD] = -torch.inf
-            for row, example in enumerate(batch):
-                scores[row, example.history[-max_length:]] = -torch.inf
-            top = scores.topk(min(k, item_count - 1), dim=1).indices.cpu().tolist()
-            for row, example in enumerate(batch):
-                try:
-                    position = top[row].index(example.target)
-                except ValueError:
-                    recalls.append(0.0)
-                    discounts.append(0.0)
-                else:
-                    recalls.append(1.0)
-                    discounts.append(1.0 / math.log2(position + 2))
-
-    return {f"recall@{k}": sum(recalls) / len(recalls), f"ndcg@{k}": sum(discounts) / len(discounts)}
+    def __getitem__(self, index: int) -> dict[str, str | int]:
+        example = self.examples[index]
+        return {"history": example.history, "candidate": example.article_features, "labels": example.label}
 
 
-def choose_device(requested: str) -> torch.device:
-    if requested != "auto":
-        device = torch.device(requested)
-        if device.type == "mps" and not torch.backends.mps.is_available():
-            raise RuntimeError("MPS was requested, but this PyTorch install cannot use the Mac GPU")
-        return device
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    return torch.device("cpu")
+class PairCollator:
+    def __init__(self, tokenizer, max_length: int):
+        self.tokenizer = tokenizer
+        self.max_length = max_length
+
+    def __call__(self, rows: list[dict[str, str | int]]) -> dict[str, torch.Tensor]:
+        batch = self.tokenizer(
+            [str(row["history"]) for row in rows],
+            [str(row["candidate"]) for row in rows],
+            max_length=self.max_length,
+            truncation="longest_first",
+            padding=True,
+            return_tensors="pt",
+        )
+        batch["labels"] = torch.tensor([int(row["labels"]) for row in rows], dtype=torch.long)
+        return batch
+
+
+def ranking_metrics(examples: list[Example], scores: list[float]) -> dict[str, float]:
+    predictions = torch.tensor(scores, dtype=torch.float32)
+    targets = torch.tensor([example.label for example in examples], dtype=torch.long)
+    indexes = torch.tensor([example.group for example in examples], dtype=torch.long)
+    return {
+        "mrr": float(RetrievalMRR(empty_target_action="error")(predictions, targets, indexes=indexes)),
+        "recall@10": float(RetrievalRecall(top_k=10, empty_target_action="error")(predictions, targets, indexes=indexes)),
+        "ndcg@10": float(
+            RetrievalNormalizedDCG(top_k=10, empty_target_action="error")(predictions, targets, indexes=indexes)
+        ),
+    }
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("interactions", type=Path, help="CSV with user_id,item_id,timestamp columns")
-    parser.add_argument("--output", type=Path, default=Path("artifacts"))
-    parser.add_argument("--device", default="auto", help="auto, mps, cuda, or cpu")
-    parser.add_argument("--epochs", type=int, default=10)
-    parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--max-length", type=int, default=50)
-    parser.add_argument("--width", type=int, default=64)
-    parser.add_argument("--layers", type=int, default=2)
-    parser.add_argument("--heads", type=int, default=4)
-    parser.add_argument("--top-k", type=int, default=20)
+    parser.add_argument("dataset_dir", type=Path, help="IDEA dataset directory with articles.json and interactions.json")
+    parser.add_argument("--model", default="google-bert/bert-base-multilingual-cased")
+    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "artifacts")
+    parser.add_argument("--max-history", type=int, default=20)
+    parser.add_argument("--max-length", type=int, default=256)
+    parser.add_argument("--max-train-positives", type=int, default=3000)
+    parser.add_argument("--max-valid-users", type=int, default=200)
+    parser.add_argument("--negatives-per-positive", type=int, default=4)
+    parser.add_argument("--validation-negatives", type=int, default=49)
+    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--cpu", action="store_true", help="Force CPU instead of using MPS or CUDA when available")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    if args.epochs < 1 or args.max_length < 1 or args.batch_size < 1 or args.top_k < 1:
-        raise ValueError("epochs, max-length, batch-size, and top-k must be positive")
-    if args.width < 1 or args.layers < 1 or args.heads < 1 or args.width % args.heads:
-        raise ValueError("width and layers must be positive, and width must be divisible by heads")
+    if min(
+        args.max_history,
+        args.max_length,
+        args.batch_size,
+        args.epochs,
+        args.negatives_per_positive,
+        args.validation_negatives,
+    ) < 1:
+        raise ValueError("history, max-length, batch-size, epochs, and negative counts must be positive")
+    if args.max_train_positives < 0 or args.max_valid_users < 0:
+        raise ValueError("max-train-positives and max-valid-users cannot be negative")
 
-    random.seed(args.seed)
-    torch.manual_seed(args.seed)
-    device = choose_device(args.device)
-    sequences = read_events(args.interactions)
-    # Build the vocabulary from training-visible history only. Validation
-    # targets unseen in any training prefix are cold-start and cannot be ranked
-    # by this item-ID model.
-    item_ids = sorted(
-        {
-            event.item_id
-            for events in sequences.values()
-            if len(events) >= 3
-            for event in events[:-1]
-        }
+    articles = read_articles(args.dataset_dir / "articles.json")
+    sequences = read_sequences(args.dataset_dir / "interactions.json", articles)
+    training, validation, popularity = build_examples(
+        sequences,
+        articles,
+        max_history=args.max_history,
+        max_train_positives=args.max_train_positives,
+        max_valid_users=args.max_valid_users,
+        negatives_per_positive=args.negatives_per_positive,
+        validation_negatives=args.validation_negatives,
+        seed=args.seed,
     )
-    if not item_ids:
-        raise ValueError("interaction export contains no usable rows")
-    item_index = {item_id: index + 1 for index, item_id in enumerate(item_ids)}
-    train, validation, popularity, cold_start_validation_users = split_sequences(
-        sequences, item_index, args.max_length
-    )
-    if not train or not validation:
-        raise ValueError("need train examples and at least one warm-start validation target")
-
-    model = NextArticleTransformer(len(item_ids) + 1, args.max_length, args.width, args.layers, args.heads).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
-    loss_fn = nn.CrossEntropyLoss()
-    for epoch in range(1, args.epochs + 1):
-        model.train()
-        losses: list[float] = []
-        for batch in batches(train, args.batch_size, args.max_length, shuffle=True):
-            inputs, targets = tensors(batch, args.max_length, device)
-            optimizer.zero_grad(set_to_none=True)
-            loss = loss_fn(model(inputs), targets)
-            loss.backward()
-            optimizer.step()
-            losses.append(float(loss.detach().cpu()))
-        print(f"epoch={epoch} loss={sum(losses) / len(losses):.4f}")
-
-    model_metrics = ranking_metrics(model, validation, len(item_ids) + 1, args.max_length, device, args.top_k)
-    baseline_metrics = ranking_metrics(
-        model, validation, len(item_ids) + 1, args.max_length, device, args.top_k, popularity
-    )
-    metrics = {
-        "warm_start_validation_users": len(validation),
-        "cold_start_validation_users": cold_start_validation_users,
-        "transformer": model_metrics,
-        "popularity_baseline": baseline_metrics,
-    }
+    if not training or not validation:
+        raise ValueError("the dataset needs usable article metadata and at least three interactions for some users")
 
     args.output.mkdir(parents=True, exist_ok=True)
-    torch.save(
-        {
-            "schema_version": 1,
-            "model_config": {
-                "item_count": len(item_ids) + 1,
-                "max_length": args.max_length,
-                "width": args.width,
-                "layers": args.layers,
-                "heads": args.heads,
-            },
-            "item_ids": item_ids,
-            "state_dict": model.cpu().state_dict(),
-        },
-        args.output / "news-recommender.pt",
+    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    model = AutoModelForSequenceClassification.from_pretrained(args.model, num_labels=2)
+    training_args = TrainingArguments(
+        output_dir=str(args.output / "trainer-state"),
+        num_train_epochs=args.epochs,
+        per_device_train_batch_size=args.batch_size,
+        learning_rate=2e-5,
+        weight_decay=0.01,
+        save_strategy="no",
+        report_to="none",
+        logging_strategy="epoch",
+        dataloader_pin_memory=False,
+        dataloader_num_workers=0,
+        remove_unused_columns=False,
+        use_cpu=args.cpu,
+        seed=args.seed,
+        data_seed=args.seed,
     )
-    (args.output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-    print(
-        json.dumps(
-            {
-                "device": str(device),
-                "users": len(sequences),
-                "items": len(item_ids),
-                "train_examples": len(train),
-                "validation_users": len(validation),
-                "cold_start_validation_users": cold_start_validation_users,
-                "metrics": metrics,
-            },
-            indent=2,
-        )
+    trainer = Trainer(
+        model=model,
+        args=training_args,
+        train_dataset=RankingDataset(training),
+        data_collator=PairCollator(tokenizer, args.max_length),
+        processing_class=tokenizer,
     )
+    trainer.train()
+    prediction = trainer.predict(RankingDataset(validation))
+    probabilities = torch.softmax(torch.as_tensor(prediction.predictions), dim=-1)[:, 1].tolist()
+    metrics = {
+        "fine_tuned_transformer": ranking_metrics(validation, probabilities),
+        "popularity_baseline": ranking_metrics(
+            validation, [float(popularity[example.article_id]) for example in validation]
+        ),
+    }
+
+    trainer.save_model(str(args.output))
+    tokenizer.save_pretrained(args.output)
+    report = {
+        "dataset": "Informfully IDEA",
+        "base_model": args.model,
+        "device": str(training_args.device),
+        "train_pairs": len(training),
+        "validation_users": len({example.group for example in validation}),
+        "metrics": metrics,
+        "evaluation": "one held-out next interaction per user ranked against sampled articles published by the interaction time",
+    }
+    (args.output / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

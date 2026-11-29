@@ -1,26 +1,25 @@
-# News recommender experiments
+# News recommender experiment
 
-This tool contains two offline experiments. `train.py` fits an item-sequence baseline from local Tokuly click history. `train_mind.py` fine-tunes a pretrained language Transformer to score each impression candidate from recent news history, following the candidate-ranking shape of [x-algorithm](https://github.com/xai-org/x-algorithm). On Apple Silicon, both use PyTorch's MPS backend when available.
+This offline experiment fine-tunes a multilingual BERT ranker on the publicly released Informfully IDEA news dataset. It uses article outlet/category metadata and the dataset's interaction records to form next-article examples, then compares the model with a popularity baseline. It does not pass scraped article titles or leads to the model, and it does not read Tokuly's database or use Tokuly user data. IDEA covers UK news in English, so this benchmark says nothing about ranking quality for Japanese Tokuly feeds.
 
-Use Python 3.11–3.14 and `uv`. Export recent local interactions with a private pseudonymization key, then train:
+## Run locally
 
-```sh
-eval "$(tools/dev/infra.sh env)"
-export TOKULY_NEWS_EXPORT_SALT="$(openssl rand -hex 32)"
-python3 tools/news-recommender/export.py tools/news-recommender/interactions.csv
-uv run --project tools/news-recommender --python 3.14 python tools/news-recommender/train.py \
-  tools/news-recommender/interactions.csv --output tools/news-recommender/artifacts
-```
+Clone the public dataset repository, then run the experiment from the project root:
 
-For the MIND benchmark, obtain the train and dev archives from the [official MIND site](https://msnews.github.io/), accept its terms, and extract them before running. The [Hugging Face dataset card](https://huggingface.co/datasets/Recommenders/MIND) describes the same benchmark and its research-only license. The default English encoder is [`google-bert/bert-base-uncased`](https://huggingface.co/google-bert/bert-base-uncased) (Apache-2.0).
+    git clone --depth 1 https://github.com/Informfully/Datasets.git /tmp/Informfully-Datasets
+    uv run --project tools/news-recommender --python 3.14 python tools/news-recommender/train.py \
+      /tmp/Informfully-Datasets/IDEA/dataset --output tools/news-recommender/artifacts
 
-```sh
-uv run --project tools/news-recommender --python 3.14 python tools/news-recommender/train_mind.py \
-  MINDsmall_train MINDsmall_dev --output tools/news-recommender/mind-artifacts
-```
+The script uses Hugging Face Trainer, which selects Apple's MPS device when available, CUDA on supported Linux machines, or CPU otherwise. Pass --cpu to force CPU. The default model is google-bert/bert-base-multilingual-cased.
 
-`export.py` reads at most the last 180 days from `news_clicks` in `TOKULY_DATABASE_URL`, which can be set by sourcing `tools/dev/infra.sh env`. It requires `TOKULY_NEWS_EXPORT_SALT` and writes HMAC-SHA256 pseudonyms instead of user IDs to an owner-only file. Keep the salt and export local. The CSV has one row per interaction with `user_id,item_id,timestamp,title,summary`; timestamps accept Unix seconds or ISO 8601. The table stores one row per user/article and `last_clicked_at`, so it supplies a sequence of distinct articles rather than every repeat click. The trainer keeps the newest row for a duplicate user/article pair.
+The default run samples up to 3,000 positive training examples, uses four articles published by each event time and not yet seen in that prefix as training negatives, and holds out one final interaction per user. It ranks each held-out positive against 49 sampled articles that were published by that interaction time and had not been read by that user. The validation users are sampled deterministically with the configured seed. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics. These sampled-candidate results are an offline experiment, not a production quality claim.
 
-The final article for each user with at least three distinct clicks is held out for validation. The item vocabulary comes only from training prefixes; final clicks not seen in any training prefix are counted as cold-start validation users and excluded from warm-start ranking metrics. Training examples use earlier prefixes. `metrics.json` reports the warm-start and cold-start validation counts plus Recall@K and NDCG@K for the Transformer and a popularity baseline. The `.pt` artifact is local and is not meant to be committed; it contains item identifiers from the input export.
+## Data and model licenses
 
-The MIND fine-tune is an English benchmark, not a Tokuly production model. MIND is provided for research under Microsoft Research License Terms; do not deploy or distribute its fine-tuned weights without checking that license. Neither experiment currently loads a model in the Rust feed service.
+The Informfully repository licenses its contents under MIT; the IDEA paper is CC BY 4.0. Give credit to Informfully and cite the paper when reusing the data. The model uses only outlet/category metadata from articles, not scraped article text, surveys, or user-profile fields. Released interaction IDs are used only to group events in memory and are not written to the model or metrics. The base model is Apache-2.0.
+
+- Dataset: [Informfully/Datasets](https://github.com/Informfully/Datasets)
+- Dataset paper: [IDEA – Informfully Dataset with Enhanced Attributes](https://ceur-ws.org/Vol-3898/paper1.pdf)
+- Base model: [google-bert/bert-base-multilingual-cased](https://huggingface.co/google-bert/bert-base-multilingual-cased)
+
+Model weights and metrics stay under the local artifacts/ directory and are excluded from Docker build contexts. This experiment does not change the Rust feed ranking; a production model and its non-ML fallback need separate work.

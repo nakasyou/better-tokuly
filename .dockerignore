@@ -16,3 +16,4 @@ packages/api/src/gen
 *.pmtiles
 *.log
 docs
+tools/news-recommender/
