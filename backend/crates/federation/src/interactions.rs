@@ -23,7 +23,7 @@ use tokuly_core::{
 };
 use tokuly_proto::common::SubjectType;
 
-use crate::{Federation, html, inbox::Answer, remote::RemoteActor};
+use crate::{Federation, html, inbox::Answer, instances::covering_hosts, remote::RemoteActor};
 
 /// Accounts here one post may mention and be heard by.
 pub(crate) const MAX_MENTIONS: usize = 5;
@@ -62,8 +62,12 @@ pub(crate) struct Incoming<'a> {
     pub user_id: Option<Uuid>,
     /// Where it can be read (a reply or mention).
     pub url: &'a str,
-    /// Its text (a reply or mention), plain.
+    /// Its text (a reply or mention), plain: what muted words are matched
+    /// against, and what a notification quotes.
     pub text: &'a str,
+    /// Its content warning (a reply or mention), when it has one: a
+    /// notification quotes that instead (empty: a warning without words).
+    pub warning: Option<&'a str>,
 }
 
 impl Federation {
@@ -102,11 +106,11 @@ impl Federation {
             "SELECT EXISTS (SELECT 1 FROM federation_blocked_actors WHERE user_id = $1 AND actor_uri = $2)
                  OR EXISTS (SELECT 1 FROM federation_blocked_by WHERE user_id = $1 AND actor_uri = $2),
                     EXISTS (SELECT 1 FROM federation_following WHERE user_id = $1 AND actor_uri = $2 AND state = 'accepted'),
-                    EXISTS (SELECT 1 FROM federation_hidden_hosts WHERE user_id = $1 AND host = $3)",
+                    EXISTS (SELECT 1 FROM federation_hidden_hosts WHERE user_id = $1 AND host = ANY($3))",
         )
         .bind(user_id)
         .bind(&signer.uri)
-        .bind(&signer.host)
+        .bind(covering_hosts(&signer.host))
         .fetch_one(&self.core.db)
         .await?;
         if blocked {
@@ -212,7 +216,12 @@ impl Federation {
 /// The notification of an interaction for `user_id`.
 fn notice(actor: &RemoteActor, incoming: &Incoming<'_>, user_id: Uuid) -> NotificationRequest {
     let name = if actor.display_name.is_empty() { actor.address() } else { actor.display_name.clone() };
-    let excerpt = html::excerpt(incoming.text, EXCERPT_CHARS);
+    // Behind a warning, the warning is quoted, never what it covers.
+    let quoted = match incoming.warning {
+        Some("") => Localized::new("注意書きのついた投稿", "A post with a content warning"),
+        Some(line) => Localized::same(format!("⚠️ {}", html::excerpt(line, EXCERPT_CHARS))),
+        None => Localized::same(html::excerpt(incoming.text, EXCERPT_CHARS)),
+    };
     let address = actor.address();
     let (kind, title, body) = match incoming.kind {
         Kind::Like => (
@@ -228,12 +237,12 @@ fn notice(actor: &RemoteActor, incoming: &Incoming<'_>, user_id: Uuid) -> Notifi
         Kind::Reply => (
             "note.remote_reply",
             Localized::new(format!("{name}さんから返信がきたよ!"), format!("{name} replied to your note")),
-            Localized::same(excerpt),
+            quoted,
         ),
         Kind::Mention => (
             "note.remote_mention",
             Localized::new(format!("{name}さんがメンションしたよ!"), format!("{name} mentioned you")),
-            Localized::same(excerpt),
+            quoted,
         ),
     };
     // Likes and boosts open the note; a reply or mention opens who wrote

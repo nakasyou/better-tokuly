@@ -17,8 +17,6 @@ use tokuly_proto::{
 
 use crate::Geo;
 
-/// Most samples one `ReportLocations` call may carry.
-const MAX_SAMPLES: usize = 500;
 /// A `WatchFriendLocations` stream ends after this long; clients reopen it.
 const MAX_WATCH: Duration = Duration::from_secs(30 * 60);
 
@@ -28,6 +26,7 @@ fn wants_japanese(ctx: &RequestContext) -> bool {
     language.is_empty() || language.starts_with("ja")
 }
 
+#[protovalidate_buffa::connect_impl]
 impl LocationService for Geo {
     async fn report_locations(
         &self,
@@ -38,12 +37,6 @@ impl LocationService for Geo {
             let auth = ctx.auth()?;
             let user_id = auth.user_id;
             let req = request.to_owned_message();
-            ensure!(
-                req.samples.len() <= MAX_SAMPLES,
-                invalid,
-                "TOO_MANY_SAMPLES",
-                "at most {MAX_SAMPLES} samples per upload"
-            );
             // One upload a second is plenty; what an upload may contain is
             // bounded by the pipeline (samples at least a second apart).
             self.core.cache.rate_limit(&format!("geo-report:{user_id}"), 60, Duration::from_secs(60)).await?;

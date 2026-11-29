@@ -91,13 +91,7 @@ pub fn is_reserved(name: &str, extra: &[String]) -> bool {
 /// characters unified (full-width letters, half-width kana), lowercase, and
 /// katakana read as hiragana, so that 「ネコ」, 「ﾈｺ」 and 「ねこ」 find each other.
 pub fn fold(text: &str) -> String {
-    text.nfkc()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'ァ'..='ヶ' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
-            _ => c,
-        })
-        .collect()
+    tokuly_core::text::fold(text)
 }
 
 fn invalid_aliases() -> AppError {

@@ -64,6 +64,29 @@ test("the プロフ帳 is filled in and each part reaches its own audience", asy
   }
 });
 
+test("the プロフ帳 says what is wrong before saving: an MBTI that is none, a card without an answer", async ({
+  page,
+  me: _me,
+}) => {
+  await page.goto("/settings/profile-book");
+  await page.getByLabel("MBTI", { exact: true }).fill("ABCD");
+  await page.getByLabel("MBTI", { exact: true }).blur();
+  await expect(page.getByText("MBTIは ENFP や INFJ-T のように入れてね")).toBeVisible();
+
+  await page.getByRole("combobox", { name: "質問をえらぶ" }).click();
+  await page.getByRole("option", { name: /無人島に1つ持っていくなら/ }).click();
+  await page.getByRole("button", { name: "カードを追加" }).click();
+  await page.getByRole("button", { name: "保存する" }).nth(1).click();
+  await expect(
+    page.getByText("質問（60文字まで）と答え（200文字まで）を入れてね。同じ質問は1回だけ"),
+  ).toBeVisible();
+  // Nothing was sent: neither part says it was saved.
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+
+  await page.getByLabel("MBTI", { exact: true }).fill("intj-a");
+  await expect(page.getByText("MBTIは ENFP や INFJ-T のように入れてね")).toBeHidden();
+});
+
 test("hidden cards and only-me answers stay off other people's view", async ({
   page,
   me,

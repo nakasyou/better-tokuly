@@ -1,6 +1,14 @@
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
-import { acceptTermsRule, birthdateRule, emailRule, newPasswordRule } from "./rules";
+import {
+  acceptTermsRule,
+  birthdateRule,
+  currentPasswordRule,
+  emailRule,
+  newPasswordRule,
+  totpCodeRule,
+  totpOrRecoveryCodeRule,
+} from "./rules";
 
 /** The reason a rule refuses `value` with, or undefined when it takes it. */
 const reason = (rule: v.GenericSchema, value: unknown) =>
@@ -51,5 +59,22 @@ describe("the sign-up rules", () => {
     expect(reason(birthdate, "2026-11-30")).toBe("BIRTHDATE_INVALID");
     expect(reason(birthdate, "1899-12-31")).toBe("BIRTHDATE_INVALID");
     expect(reason(acceptTermsRule, false)).toBe("TERMS_REQUIRED");
+  });
+});
+
+describe("the two-step verification rules", () => {
+  it("take six digits however they are spaced, as the server reads them", () => {
+    for (const ok of ["123456", "123 456", " 12-34-56 "])
+      expect(reason(totpCodeRule, ok), ok).toBeUndefined();
+    for (const bad of ["", "12345", "1234567", "１２３４５６"])
+      expect(reason(totpCodeRule, bad), bad).toBe("INVALID_TOTP");
+  });
+
+  it("want a code or recovery code, and the current password, typed", () => {
+    expect(reason(totpOrRecoveryCodeRule, "k3f9-x2mq")).toBeUndefined();
+    expect(reason(totpOrRecoveryCodeRule, "  ")).toBe("INVALID_TOTP");
+    expect(reason(currentPasswordRule, "")).toBe("INVALID_CREDENTIALS");
+    // Not trimmed: a password may begin or end with a space.
+    expect(reason(currentPasswordRule, " ")).toBeUndefined();
   });
 });

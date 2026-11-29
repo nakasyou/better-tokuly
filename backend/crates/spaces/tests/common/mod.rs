@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use serde::{Serialize, de::DeserializeOwned};
 use tokuly_core::{
-    livekit::{Claims, LiveKit, Participant},
+    livekit::{Claims, LiveKit, proto::ParticipantInfo as Participant},
     outbound::{ActivityEntry, NotificationRequest, SearchChange},
 };
 use tokuly_identity::settings;

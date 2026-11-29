@@ -638,6 +638,11 @@ async fn subtitles_and_lottie_stamps() {
     let upload = h.create_upload(&alice, AssetPurpose::ASSET_PURPOSE_STAMP, "bomb.lottie", "", &bomb).await;
     assert!(h.put(&upload, bomb).await.status().is_success());
     assert_eq!(reason(h.complete(&alice, &upload.upload_id).await), "ANIMATION_TOO_LARGE");
+    // Nor is a pixel bomb inside one (a 109 KB PNG of 30,000 × 30,000 pixels).
+    let bomb = include_bytes!("fixtures/lottie/pixel-bomb.lottie").to_vec();
+    let upload = h.create_upload(&alice, AssetPurpose::ASSET_PURPOSE_STAMP, "pixels.lottie", "", &bomb).await;
+    assert!(h.put(&upload, bomb).await.status().is_success());
+    assert_eq!(reason(h.complete(&alice, &upload.upload_id).await), "ANIMATION_TOO_LARGE");
     // Any other ZIP is not a stamp.
     let zip = b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x09\0\0\0hello.txthello".to_vec();
     let upload = h.create_upload(&alice, AssetPurpose::ASSET_PURPOSE_STAMP, "x.zip", "application/zip", &zip).await;

@@ -45,7 +45,7 @@ runs:
     # pods and Xcode's build products are kept in GHCR (ghcr-cache): too big for the Actions cache.
     - name: CocoaPods
       id: pods
-      uses: ./.github/actions/ghcr-cache
+      uses: $/.github/actions/ghcr-cache
       with:
         mode: restore
         name: ios-pods
@@ -59,7 +59,7 @@ runs:
     # after it put back what an older run generated (a patched spec never reached the build).
     - name: DerivedData
       id: derived-data
-      uses: ./.github/actions/ghcr-cache
+      uses: $/.github/actions/ghcr-cache
       with:
         mode: restore
         name: ios-derived-data-${{ inputs.configuration }}-${{ steps.toolchain.outputs.key }}
@@ -77,7 +77,7 @@ runs:
       working-directory: apps/mobile/ios
       run: pod install
     - if: github.ref == 'refs/heads/main' && steps.pods.outputs.hit != 'true'
-      uses: ./.github/actions/ghcr-cache
+      uses: $/.github/actions/ghcr-cache
       with:
         mode: save
         name: ios-pods
@@ -120,7 +120,7 @@ runs:
         echo "app=$PWD/build/Build/Products/$CONFIGURATION-iphonesimulator/Tokuly.app" >> "$GITHUB_OUTPUT"
 
     - if: github.ref == 'refs/heads/main'
-      uses: ./.github/actions/ghcr-cache
+      uses: $/.github/actions/ghcr-cache
       with:
         mode: save
         name: ios-derived-data-${{ inputs.configuration }}-${{ steps.toolchain.outputs.key }}

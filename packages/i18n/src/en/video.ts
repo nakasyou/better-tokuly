@@ -631,9 +631,6 @@ export default {
       handle: {
         hint: "3–24 characters: a-z, 0-9, _ and -. It becomes the channel's address",
         available: "This handle is free!",
-        HANDLE_INVALID: "Use 3–24 characters: a-z, 0-9, _ and -",
-        HANDLE_RESERVED: "This handle cannot be used",
-        HANDLE_TAKEN: "This handle is already taken",
       },
       description: "Description",
       descriptionPlaceholder: "Tell people what the channel is about",

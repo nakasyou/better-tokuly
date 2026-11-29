@@ -11,6 +11,7 @@ mod concurrency;
 mod hardening;
 mod mini_apps;
 mod oauth;
+mod oauth_store;
 mod reference;
 mod secret_rotation;
 mod tokens;

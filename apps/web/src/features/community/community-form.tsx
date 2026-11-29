@@ -1,11 +1,27 @@
-import { useQuery } from "@tanstack/react-query";
+import { useStore } from "@tanstack/react-form";
 import { community, media } from "@tokuly/api";
-import { CATEGORIES, imageUrl, parseTags, VISIBILITY_KEYS } from "@tokuly/core/community";
-import { Check, Plus, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { CATEGORIES, imageUrl, VISIBILITY_KEYS } from "@tokuly/core/community";
+import {
+  COMMUNITY_NAME_MAX,
+  communityDescriptionRule,
+  communityNameRule,
+  communityTagsRule,
+  joinQuestionRule,
+  QUESTION_MAX,
+  QUESTIONS_MAX,
+  RULE_TITLE_MAX,
+  RULES_MAX,
+  ruleBodyRule,
+  ruleTitleRule,
+  tagsOf,
+} from "@tokuly/core/community/rules";
+import { SCHOOL_NAME_MAX, schoolNameRule } from "@tokuly/core/profile/rules";
+import { Plus, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
+import { type HandleCheck, HandleField, useHandleValidators } from "#/components/handle-field";
 import { Button } from "#/components/ui/button";
-import { TextArea, TextField } from "#/components/ui/field";
+import { withForm } from "#/components/ui/form";
 import { SwitchRow } from "#/components/ui/switch";
 import { cn } from "#/lib/cn";
 import { errorMessage } from "#/lib/errors";
@@ -88,315 +104,353 @@ export function draftFields(draft: CommunityDraft) {
     },
   };
 }
-export const draftTags = (draft: CommunityDraft) => parseTags(draft.tags, 10);
+export const draftTags = (draft: CommunityDraft) => tagsOf(draft.tags);
 export const draftRules = (draft: CommunityDraft) =>
-  draft.rules
-    .map((rule) => ({ title: rule.title.trim(), body: rule.body.trim() }))
-    .filter((rule) => rule.title);
+  draft.rules.map((rule) => ({ title: rule.title.trim(), body: rule.body.trim() }));
 export const draftQuestions = (draft: CommunityDraft) =>
-  draft.questions.map((question) => question.trim()).filter(Boolean);
+  draft.questions.map((question) => question.trim());
+
+/** Which field a refusal of the server belongs under. */
+export const FIELD_OF_REASON = {
+  NAME_INVALID: "name",
+  HANDLE_INVALID: "handle",
+  HANDLE_RESERVED: "handle",
+  HANDLE_TAKEN: "handle",
+  DESCRIPTION_TOO_LONG: "description",
+  TAG_INVALID: "tags",
+  TOO_MANY_TAGS: "tags",
+  SCHOOL_NAME_INVALID: "schoolName",
+} as const;
 
 const usesSchool = (category: community.CommunityCategory) =>
   category === C.SCHOOL || category === C.CLUB;
 
-/** Whether a handle is free, asked a moment after typing stops. `current` is the handle the community has now. */
-export function useHandleCheck(handle: string, current = "") {
-  const [settled, setSettled] = useState(handle);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(handle), 350);
-    return () => window.clearTimeout(timer);
-  }, [handle]);
-  const normalized = settled.trim().toLowerCase();
-  const query = useQuery({
-    queryKey: ["community", "handle", normalized],
-    queryFn: () => communityClient().checkHandle({ handle: normalized }),
-    enabled: normalized.length > 0 && normalized !== current.toLowerCase(),
-    staleTime: 10_000,
-  });
-  const unchanged = normalized === current.toLowerCase();
-  return {
-    /** The answer is for what is in the field right now. */
-    settled: settled === handle && (unchanged || query.isSuccess),
-    available: unchanged || (query.data?.available ?? false),
-    reason: unchanged ? "" : (query.data?.reason ?? ""),
-  };
-}
+/** Whether a community handle is free (its own namespace): the reason it is not. */
+const communityHandle: HandleCheck = async (handle, signal) => {
+  const result = await communityClient().checkHandle({ handle }, { signal });
+  return result.available ? undefined : result.reason || "HANDLE_INVALID";
+};
 
 /** The fields of a community: creation and settings share them. */
-export function CommunityFields({
-  draft,
-  onChange,
-  current,
-}: {
-  draft: CommunityDraft;
-  onChange(next: CommunityDraft): void;
-  /** The community being edited; none while creating. */
-  current?: community.Community;
-}) {
-  const { t } = useTranslation(NS);
-  const set = <K extends keyof CommunityDraft>(key: K, value: CommunityDraft[K]) =>
-    onChange({ ...draft, [key]: value });
-  const check = useHandleCheck(draft.handle, current?.handle);
-  const handleError =
-    draft.handle && check.settled && !check.available
-      ? t(`errors.${check.reason || "HANDLE_INVALID"}`)
-      : undefined;
-
-  return (
-    <div className="flex flex-col gap-4">
-      <TextField
-        label={t("form.name")}
-        value={draft.name}
-        maxLength={50}
-        placeholder={t("form.namePlaceholder")}
-        onChange={(event) => set("name", event.target.value)}
-      />
-      <TextField
-        label={t("form.handle")}
-        value={draft.handle}
-        maxLength={24}
-        autoCapitalize="off"
-        autoComplete="off"
-        spellCheck={false}
-        placeholder="tennis_bu"
-        hint={
-          draft.handle && check.settled && check.available && draft.handle !== current?.handle
-            ? t("form.handleFree")
-            : t("form.handleHint")
-        }
-        error={handleError}
-        trailing={
-          draft.handle && check.settled && check.available ? (
-            <Check className="mr-2.5 size-5 text-success" aria-hidden />
-          ) : undefined
-        }
-        onChange={(event) => set("handle", event.target.value.replace(/\s/g, ""))}
-      />
-      <TextArea
-        label={t("form.description")}
-        value={draft.description}
-        maxLength={1000}
-        placeholder={t("form.descriptionPlaceholder")}
-        onChange={(event) => set("description", event.target.value)}
-      />
-
-      <fieldset>
-        <legend className="px-1 pb-1.5 text-sm font-bold text-ink-soft">
-          {t("form.category")}
-        </legend>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {CATEGORIES.map((category) => (
-            <button
-              key={category.value}
-              type="button"
-              aria-pressed={draft.category === category.value}
-              onClick={() => set("category", category.value)}
-              className={cn(
-                "flex h-12 items-center gap-2 rounded-2xl border-2 px-3 text-sm font-bold transition-colors",
-                draft.category === category.value
-                  ? "border-ink bg-brand-soft"
-                  : "border-line hover:border-ink-faint",
-              )}
-            >
-              <span aria-hidden className="text-lg">
-                {category.emoji}
-              </span>
-              {t(`category.${category.key}`)}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      {usesSchool(draft.category) && (
-        <TextField
-          label={t("form.school")}
-          hint={t("form.schoolHint")}
-          value={draft.schoolName}
-          maxLength={100}
-          onChange={(event) => set("schoolName", event.target.value)}
-        />
-      )}
-
-      <fieldset>
-        <legend className="px-1 pb-1.5 text-sm font-bold text-ink-soft">
-          {t("form.visibility")}
-        </legend>
-        <div className="flex flex-col gap-2">
-          {[V.PUBLIC, V.RESTRICTED, V.HIDDEN].map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={draft.visibility === value}
-              onClick={() => set("visibility", value)}
-              className={cn(
-                "rounded-2xl border-2 px-4 py-3 text-left transition-colors",
-                draft.visibility === value
-                  ? "border-ink bg-brand-soft"
-                  : "border-line hover:border-ink-faint",
-              )}
-            >
-              <span className="block font-bold">{t(`visibility.${VISIBILITY_KEYS[value]}`)}</span>
-              <span className="block text-sm text-ink-soft">
-                {t(`visibility.${VISIBILITY_KEYS[value]}Hint`)}
-              </span>
-            </button>
-          ))}
-        </div>
-      </fieldset>
-
-      <TextField
-        label={t("form.tags")}
-        hint={t("form.tagsHint")}
-        value={draft.tags}
-        placeholder="#テニス #初心者歓迎"
-        onChange={(event) => set("tags", event.target.value)}
-      />
-
-      <div className="flex flex-col gap-4 sm:flex-row">
-        <ArtField
-          label={t("form.icon")}
-          shape="icon"
-          purpose={media.AssetPurpose.COMMUNITY_ICON}
-          draft={draft.icon}
-          currentUrl={imageUrl(current?.icon, 96)}
-          onChange={(icon) => set("icon", icon)}
-        />
-        <ArtField
-          label={t("form.banner")}
-          shape="banner"
-          purpose={media.AssetPurpose.COMMUNITY_BANNER}
-          draft={draft.banner}
-          currentUrl={imageUrl(current?.banner, 320)}
-          onChange={(banner) => set("banner", banner)}
-        />
-      </div>
-
-      <SectionTitle>{t("form.rules")}</SectionTitle>
-      <p className="-mt-2 px-1 text-sm text-ink-soft">{t("form.rulesHint")}</p>
-      {draft.rules.map((rule, index) => (
-        <div key={index} className="flex gap-2 rounded-2xl border-2 border-line p-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <TextField
-              aria-label={t("form.ruleTitle", { index: index + 1 })}
-              placeholder={t("form.ruleTitle", { index: index + 1 })}
-              value={rule.title}
-              maxLength={80}
-              onChange={(event) =>
-                set(
-                  "rules",
-                  draft.rules.map((each, at) =>
-                    at === index ? { ...each, title: event.target.value } : each,
-                  ),
-                )
-              }
+export const CommunityFields = withForm({
+  defaultValues: emptyDraft(),
+  props: {
+    /** The community being edited; none while creating. */
+    current: undefined as community.Community | undefined,
+  },
+  render: function CommunityFieldsRender({ form, current }) {
+    const { t } = useTranslation(NS);
+    const handle = useHandleValidators(current?.handle, communityHandle);
+    const [category, visibility] = useStore(form.store, (state) => [
+      state.values.category,
+      state.values.visibility,
+    ]);
+    return (
+      <div className="flex flex-col gap-4">
+        <form.AppField name="name" validators={{ onChange: communityNameRule }}>
+          {(field) => (
+            <field.TextField
+              live
+              namespace={NS}
+              label={t("form.name")}
+              maxLength={COMMUNITY_NAME_MAX}
+              placeholder={t("form.namePlaceholder")}
             />
-            <TextArea
-              aria-label={t("form.ruleBody", { index: index + 1 })}
-              placeholder={t("form.ruleBodyPlaceholder")}
-              value={rule.body}
-              maxLength={500}
-              onChange={(event) =>
-                set(
-                  "rules",
-                  draft.rules.map((each, at) =>
-                    at === index ? { ...each, body: event.target.value } : each,
-                  ),
-                )
-              }
-            />
-          </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("form.removeRule", { index: index + 1 })}
-            onClick={() =>
-              set(
-                "rules",
-                draft.rules.filter((_, at) => at !== index),
-              )
-            }
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        </div>
-      ))}
-      {draft.rules.length < 20 && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="self-start"
-          icon={<Plus className="size-4" />}
-          onClick={() => set("rules", [...draft.rules, { title: "", body: "" }])}
-        >
-          {t("form.addRule")}
-        </Button>
-      )}
-
-      {draft.visibility === V.RESTRICTED && (
-        <>
-          <SectionTitle>{t("form.questions")}</SectionTitle>
-          <p className="-mt-2 px-1 text-sm text-ink-soft">{t("form.questionsHint")}</p>
-          {draft.questions.map((question, index) => (
-            <div key={index} className="flex items-center gap-2">
-              <TextField
-                className="min-w-0 flex-1"
-                aria-label={t("form.question", { index: index + 1 })}
-                placeholder={t("form.questionPlaceholder")}
-                value={question}
-                maxLength={200}
-                onChange={(event) =>
-                  set(
-                    "questions",
-                    draft.questions.map((each, at) => (at === index ? event.target.value : each)),
-                  )
-                }
-              />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("form.removeQuestion", { index: index + 1 })}
-                onClick={() =>
-                  set(
-                    "questions",
-                    draft.questions.filter((_, at) => at !== index),
-                  )
-                }
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            </div>
-          ))}
-          {draft.questions.length < 5 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="self-start"
-              icon={<Plus className="size-4" />}
-              onClick={() => set("questions", [...draft.questions, ""])}
-            >
-              {t("form.addQuestion")}
-            </Button>
           )}
-        </>
-      )}
+        </form.AppField>
+        <form.AppField name="handle" validators={handle.validators}>
+          {() => (
+            <HandleField
+              label={t("form.handle")}
+              hint={t("form.handleHint")}
+              availableHint={t("form.handleFree")}
+              available={handle.available}
+              autoComplete="off"
+              placeholder="tennis_bu"
+              namespace={NS}
+            />
+          )}
+        </form.AppField>
+        <form.AppField name="description" validators={{ onChange: communityDescriptionRule }}>
+          {(field) => (
+            <field.TextArea
+              live
+              namespace={NS}
+              label={t("form.description")}
+              placeholder={t("form.descriptionPlaceholder")}
+            />
+          )}
+        </form.AppField>
 
-      <SectionTitle>{t("form.permissions")}</SectionTitle>
-      <div className="rounded-card bg-surface p-1.5">
-        <SwitchRow
-          label={t("form.membersCanInvite")}
-          hint={t("form.membersCanInviteHint")}
-          checked={draft.membersCanInvite}
-          onChange={(value) => set("membersCanInvite", value)}
-        />
-        <SwitchRow
-          label={t("form.membersCanCreateEvents")}
-          hint={t("form.membersCanCreateEventsHint")}
-          checked={draft.membersCanCreateEvents}
-          onChange={(value) => set("membersCanCreateEvents", value)}
-        />
+        <form.AppField name="category">
+          {(field) => (
+            <fieldset>
+              <legend className="px-1 pb-1.5 text-sm font-bold text-ink-soft">
+                {t("form.category")}
+              </legend>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {CATEGORIES.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={category === option.value}
+                    onClick={() => field.handleChange(option.value)}
+                    className={cn(
+                      "flex h-12 items-center gap-2 rounded-2xl border-2 px-3 text-sm font-bold transition-colors",
+                      category === option.value
+                        ? "border-ink bg-brand-soft"
+                        : "border-line hover:border-ink-faint",
+                    )}
+                  >
+                    <span aria-hidden className="text-lg">
+                      {option.emoji}
+                    </span>
+                    {t(`category.${option.key}`)}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
+        </form.AppField>
+        {usesSchool(category) && (
+          <form.AppField name="schoolName" validators={{ onChange: schoolNameRule }}>
+            {(field) => (
+              <field.TextField
+                live
+                namespace={NS}
+                label={t("form.school")}
+                hint={t("form.schoolHint")}
+                maxLength={SCHOOL_NAME_MAX}
+              />
+            )}
+          </form.AppField>
+        )}
+
+        <form.AppField name="visibility">
+          {(field) => (
+            <fieldset>
+              <legend className="px-1 pb-1.5 text-sm font-bold text-ink-soft">
+                {t("form.visibility")}
+              </legend>
+              <div className="flex flex-col gap-2">
+                {[V.PUBLIC, V.RESTRICTED, V.HIDDEN].map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={visibility === value}
+                    onClick={() => field.handleChange(value)}
+                    className={cn(
+                      "rounded-2xl border-2 px-4 py-3 text-left transition-colors",
+                      visibility === value
+                        ? "border-ink bg-brand-soft"
+                        : "border-line hover:border-ink-faint",
+                    )}
+                  >
+                    <span className="block font-bold">
+                      {t(`visibility.${VISIBILITY_KEYS[value]}`)}
+                    </span>
+                    <span className="block text-sm text-ink-soft">
+                      {t(`visibility.${VISIBILITY_KEYS[value]}Hint`)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
+        </form.AppField>
+
+        <form.AppField name="tags" validators={{ onChange: communityTagsRule }}>
+          {(field) => (
+            <field.TextField
+              namespace={NS}
+              label={t("form.tags")}
+              hint={t("form.tagsHint")}
+              placeholder="#テニス #初心者歓迎"
+            />
+          )}
+        </form.AppField>
+
+        <div className="flex flex-col gap-4 sm:flex-row">
+          <form.AppField name="icon">
+            {(field) => (
+              <field.Control>
+                {(draft: ArtDraft, change) => (
+                  <ArtField
+                    label={t("form.icon")}
+                    shape="icon"
+                    purpose={media.AssetPurpose.COMMUNITY_ICON}
+                    draft={draft}
+                    currentUrl={imageUrl(current?.icon, 96)}
+                    onChange={change}
+                  />
+                )}
+              </field.Control>
+            )}
+          </form.AppField>
+          <form.AppField name="banner">
+            {(field) => (
+              <field.Control>
+                {(draft: ArtDraft, change) => (
+                  <ArtField
+                    label={t("form.banner")}
+                    shape="banner"
+                    purpose={media.AssetPurpose.COMMUNITY_BANNER}
+                    draft={draft}
+                    currentUrl={imageUrl(current?.banner, 320)}
+                    onChange={change}
+                  />
+                )}
+              </field.Control>
+            )}
+          </form.AppField>
+        </div>
+
+        <SectionTitle>{t("form.rules")}</SectionTitle>
+        <p className="-mt-2 px-1 text-sm text-ink-soft">{t("form.rulesHint")}</p>
+        <form.AppField name="rules" mode="array">
+          {(rules) => (
+            <>
+              {rules.state.value.map((_, index) => (
+                <div key={index} className="flex gap-2 rounded-2xl border-2 border-line p-3">
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                    <form.AppField
+                      name={`rules[${index}].title`}
+                      validators={{ onChange: ruleTitleRule }}
+                    >
+                      {(field) => (
+                        <field.TextField
+                          namespace={NS}
+                          aria-label={t("form.ruleTitle", { index: index + 1 })}
+                          placeholder={t("form.ruleTitle", { index: index + 1 })}
+                          maxLength={RULE_TITLE_MAX}
+                        />
+                      )}
+                    </form.AppField>
+                    <form.AppField
+                      name={`rules[${index}].body`}
+                      validators={{ onChange: ruleBodyRule }}
+                    >
+                      {(field) => (
+                        <field.TextArea
+                          live
+                          namespace={NS}
+                          aria-label={t("form.ruleBody", { index: index + 1 })}
+                          placeholder={t("form.ruleBodyPlaceholder")}
+                        />
+                      )}
+                    </form.AppField>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("form.removeRule", { index: index + 1 })}
+                    onClick={() => rules.removeValue(index)}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              ))}
+              {rules.state.value.length < RULES_MAX && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="self-start"
+                  icon={<Plus className="size-4" />}
+                  onClick={() => rules.pushValue({ title: "", body: "" })}
+                >
+                  {t("form.addRule")}
+                </Button>
+              )}
+            </>
+          )}
+        </form.AppField>
+
+        {visibility === V.RESTRICTED && (
+          <>
+            <SectionTitle>{t("form.questions")}</SectionTitle>
+            <p className="-mt-2 px-1 text-sm text-ink-soft">{t("form.questionsHint")}</p>
+            <form.AppField name="questions" mode="array">
+              {(questions) => (
+                <>
+                  {questions.state.value.map((_, index) => (
+                    <div key={index} className="flex items-start gap-2">
+                      <form.AppField
+                        name={`questions[${index}]`}
+                        validators={{ onChange: joinQuestionRule }}
+                      >
+                        {(field) => (
+                          <field.TextField
+                            namespace={NS}
+                            className="min-w-0 flex-1"
+                            aria-label={t("form.question", { index: index + 1 })}
+                            placeholder={t("form.questionPlaceholder")}
+                            maxLength={QUESTION_MAX}
+                          />
+                        )}
+                      </form.AppField>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="mt-2.5"
+                        aria-label={t("form.removeQuestion", { index: index + 1 })}
+                        onClick={() => questions.removeValue(index)}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    </div>
+                  ))}
+                  {questions.state.value.length < QUESTIONS_MAX && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="self-start"
+                      icon={<Plus className="size-4" />}
+                      onClick={() => questions.pushValue("")}
+                    >
+                      {t("form.addQuestion")}
+                    </Button>
+                  )}
+                </>
+              )}
+            </form.AppField>
+          </>
+        )}
+
+        <SectionTitle>{t("form.permissions")}</SectionTitle>
+        <div className="rounded-card bg-surface p-1.5">
+          <form.AppField name="membersCanInvite">
+            {(field) => (
+              <field.Control>
+                {(checked: boolean, change) => (
+                  <SwitchRow
+                    label={t("form.membersCanInvite")}
+                    hint={t("form.membersCanInviteHint")}
+                    checked={checked}
+                    onChange={change}
+                  />
+                )}
+              </field.Control>
+            )}
+          </form.AppField>
+          <form.AppField name="membersCanCreateEvents">
+            {(field) => (
+              <field.Control>
+                {(checked: boolean, change) => (
+                  <SwitchRow
+                    label={t("form.membersCanCreateEvents")}
+                    hint={t("form.membersCanCreateEventsHint")}
+                    checked={checked}
+                    onChange={change}
+                  />
+                )}
+              </field.Control>
+            )}
+          </form.AppField>
+        </div>
       </div>
-    </div>
-  );
-}
+    );
+  },
+});
 
 /** Choosing an icon or a banner: a preview, "choose" and "remove". */
 function ArtField({

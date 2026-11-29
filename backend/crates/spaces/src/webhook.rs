@@ -26,7 +26,7 @@ use axum::{
     routing::post,
 };
 use connectrpc::ErrorCode;
-use tokuly_core::{livekit::WebhookEvent, prelude::*};
+use tokuly_core::{livekit::proto::WebhookEvent, prelude::*};
 
 use crate::{Spaces, model::Venue};
 

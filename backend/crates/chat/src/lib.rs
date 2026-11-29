@@ -85,7 +85,7 @@ pub struct ChatInner {
     pub identity: Identity,
     pub cfg: ChatConfig,
     /// `None` when calls are not configured.
-    pub(crate) livekit: Option<livekit::LiveKit>,
+    pub(crate) livekit: Option<tokuly_core::livekit::LiveKit>,
     /// Tokuly Bot's account, once looked up.
     pub(crate) bot: tokio::sync::OnceCell<Uuid>,
 }
@@ -108,7 +108,7 @@ impl Chat {
     /// section.
     pub fn new(core: Core, identity: Identity, cfg: ChatConfig) -> anyhow::Result<Self> {
         cfg.validate()?;
-        let livekit = livekit::LiveKit::from_config(&cfg)?;
+        let livekit = livekit::from_config(&cfg)?;
         anyhow::ensure!(
             !(core.cfg.is_production() && cfg.ai_allow_loopback),
             "TOKULY_AI_ALLOW_LOOPBACK must not be set in production"
@@ -134,7 +134,7 @@ impl Chat {
 
     /// The LiveKit deployment calls run on, when configured. For tooling
     /// and tests that talk to LiveKit with the server's credentials.
-    pub fn livekit(&self) -> Option<&livekit::LiveKit> {
+    pub fn livekit(&self) -> Option<&tokuly_core::livekit::LiveKit> {
         self.livekit.as_ref()
     }
 }

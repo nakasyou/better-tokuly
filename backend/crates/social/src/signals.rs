@@ -15,7 +15,6 @@ use crate::{Social, copy, people};
 /// Both positions must be at least this fresh for a buzz: an old position
 /// does not prove the two are near each other now.
 const BUZZ_POSITION_MAX_AGE: Duration = Duration::from_secs(600);
-const MAX_KNOCKS: i32 = 20;
 
 impl Social {
     /// Buzzes a friend who is physically close by.
@@ -58,12 +57,6 @@ impl Social {
     /// Knocks on a friend's map screen `count` times.
     pub(crate) async fn knock(&self, user_id: Uuid, friend_id: Uuid, count: i32) -> AppResult<()> {
         let core = &self.core;
-        ensure!(
-            (1..=MAX_KNOCKS).contains(&count),
-            invalid,
-            "INVALID_KNOCK_COUNT",
-            "knock between 1 and {MAX_KNOCKS} times"
-        );
         self.require_friend(user_id, friend_id).await?;
         core.cache.rate_limit(&format!("knock:{user_id}:{friend_id}"), 20, Duration::from_secs(60)).await?;
         // Each knock is a push; without a cap per sender, someone with many

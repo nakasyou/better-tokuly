@@ -52,6 +52,15 @@ clients draw it as the mini app's card. Opening it loads
   hand-made `o` allows a frame nothing ever loads.
 - The frame shows the launch URL, or the card's path on the same origin.
 
+## The store
+
+`ListMiniApps` lists the approved mini apps people can open, most recently
+approved first, and narrows them to names containing a search. An
+application that is taken down, or whose owner cannot use Tokuly, is left out
+as it is everywhere else. In a chat, 「＋」→「ミニアプリ」 opens it as a picker on
+the web and on the phone. The mini app picked is sent as its link alone
+(`miniAppMessage`), which every client draws as its card.
+
 ## Security model
 
 - **Sandbox.** `sandbox="allow-scripts allow-forms"`: an opaque origin

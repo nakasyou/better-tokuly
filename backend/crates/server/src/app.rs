@@ -13,7 +13,7 @@ use tokuly_admin::{Admin, AdminConfig};
 use tokuly_ask::{Ask, AskConfig};
 use tokuly_chat::{Chat, ChatConfig};
 use tokuly_community::{Community, CommunityConfig};
-use tokuly_core::{Core, analytics, auth::auth_middleware, events, validation::ValidationReasons};
+use tokuly_core::{Core, analytics, auth::auth_middleware, events, validation::RequestChecks};
 use tokuly_dev::{Dev, DevConfig};
 use tokuly_emoji::{Emoji, EmojiConfig};
 use tokuly_engagement::{Engagement, EngagementConfig};
@@ -479,7 +479,7 @@ pub fn api_router(core: Core, domains: &Domains, api: &ApiConfig) -> axum::Route
         .fallback_service(
             connect
                 .into_axum_service()
-                .with_interceptor(ValidationReasons::from_descriptors(tokuly_proto::FILE_DESCRIPTOR_SET))
+                .with_interceptor(RequestChecks::from_descriptors(tokuly_proto::FILE_DESCRIPTOR_SET))
                 .with_deadline_policy(api.deadlines()),
         )
         .layer(axum::middleware::from_fn_with_state(core.auth_layer.clone(), auth_middleware))

@@ -222,6 +222,7 @@ export default {
     photo: "写真・動画",
     file: "ファイル",
     place: "位置情報",
+    miniApp: "ミニアプリ",
     pov: "POVをリクエスト",
     stamp: "スタンプ",
     attachments: "添付するファイル",

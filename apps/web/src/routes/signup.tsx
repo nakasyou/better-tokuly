@@ -9,9 +9,9 @@ import {
 import { format } from "date-fns";
 import { useState } from "react";
 import { AuthLayout } from "#/components/auth-layout";
+import { HandleField, useHandleValidators } from "#/components/handle-field";
 import { FormError, refuseFields, useAppForm } from "#/components/ui/form";
 import { enterAccount } from "#/features/settings";
-import { HandleField, useHandleValidators } from "#/features/settings/profile/handle-field";
 import { api, authClient } from "#/lib/api";
 import { parseRedirect } from "#/lib/redirect";
 import { useTranslation } from "#/lib/use-translation";

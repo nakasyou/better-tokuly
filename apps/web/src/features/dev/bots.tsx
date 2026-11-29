@@ -6,6 +6,7 @@ import { bioRule, DISPLAY_NAME_MAX, displayNameRule } from "@tokuly/core/profile
 import { ChevronRight, Plus, Trash2, Webhook } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { HandleField, useHandleValidators } from "#/components/handle-field";
 import { Avatar } from "#/components/ui/avatar";
 import { Button } from "#/components/ui/button";
 import { Card, Chip } from "#/components/ui/card";
@@ -15,7 +16,6 @@ import { refuseFields, useAppForm, withForm } from "#/components/ui/form";
 import { EmptyState, ListRow, Page, Skeleton } from "#/components/ui/page";
 import { SwitchRow } from "#/components/ui/switch";
 import { EmojiText } from "#/features/emoji";
-import { HandleField, useHandleValidators } from "#/features/settings/profile/handle-field";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
 import { botClient, type dev, keys } from "./api";

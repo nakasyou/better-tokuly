@@ -20,8 +20,7 @@ use crate::{
     Geo,
     ctx::{AlertCtx, OwnerCtx},
     geocode::Gazetteer,
-    math,
-    places::{self, MAX_RADIUS_M, MIN_RADIUS_M},
+    math, places,
     state::Pin,
     visibility,
 };
@@ -44,7 +43,6 @@ const REFIRE_AFTER_MS: i64 = 5 * 60 * 1000;
 const EXIT_FACTOR: f64 = 1.25;
 const EXIT_MARGIN_M: f64 = 20.0;
 const MAX_SOS_MESSAGE_CHARS: usize = 200;
-const MAX_SOS_RECIPIENTS: usize = 100;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct AlertRow {
@@ -410,6 +408,7 @@ impl Geo {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl SafetyService for Geo {
     async fn create_place_alert(
         &self,
@@ -426,13 +425,8 @@ impl SafetyService for Geo {
                 Some(AlertTrigger::ALERT_TRIGGER_LEAVE) => LEAVE,
                 _ => bail!(invalid, "INVALID_TRIGGER", "an alert fires on arrival or on leaving"),
             };
-            let radius = |fallback: f64| -> AppResult<f64> {
-                if req.radius_meters == 0.0 {
-                    return Ok(fallback);
-                }
-                ensure!(req.radius_meters.is_finite() && (MIN_RADIUS_M..=MAX_RADIUS_M).contains(&req.radius_meters), invalid, "INVALID_RADIUS", "the radius must be {MIN_RADIUS_M}-{MAX_RADIUS_M} meters");
-                Ok(req.radius_meters)
-            };
+            // 0: the fallback; others are 25-1000 m (the request's rule).
+            let radius = |fallback: f64| if req.radius_meters == 0.0 { fallback } else { req.radius_meters };
             let given_name = req.place_name.trim();
             ensure!(given_name.chars().count() <= 60 && !given_name.chars().any(char::is_control), invalid, "INVALID_NAME", "a place name has at most 60 characters");
             // (name, fixed target, label of the subject's own place)
@@ -440,7 +434,7 @@ impl SafetyService for Geo {
                 Some(Where::PlaceId(place_id)) => {
                     let place = self.own_place(owner, place_id).await?;
                     let name = if given_name.is_empty() { place.name.clone() } else { given_name.to_owned() };
-                    (name, Some((place.lat, place.lng, radius(place.radius_m)?)), 0)
+                    (name, Some((place.lat, place.lng, radius(place.radius_m))), 0)
                 }
                 Some(Where::Center(center)) => {
                     let (lat, lng) = places::clean_point(Some(center))?;
@@ -450,7 +444,7 @@ impl SafetyService for Geo {
                     } else {
                         given_name.to_owned()
                     };
-                    (name, Some((lat, lng, radius(DEFAULT_ALERT_RADIUS_M)?)), 0)
+                    (name, Some((lat, lng, radius(DEFAULT_ALERT_RADIUS_M))), 0)
                 }
                 Some(Where::SubjectPlaceLabel(label)) => {
                     let label = match label.as_known() {
@@ -660,12 +654,6 @@ impl SafetyService for Geo {
                 invalid,
                 "MESSAGE_TOO_LONG",
                 "an SOS message has at most {MAX_SOS_MESSAGE_CHARS} characters"
-            );
-            ensure!(
-                req.notify_user_ids.len() <= MAX_SOS_RECIPIENTS,
-                invalid,
-                "TOO_MANY_USERS",
-                "at most {MAX_SOS_RECIPIENTS} people per SOS"
             );
             if let Some(active) = self.active_sos(user_id).await? {
                 return ok(TriggerSosResponse {

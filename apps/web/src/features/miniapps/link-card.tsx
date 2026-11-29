@@ -22,11 +22,13 @@ export function MiniAppLinkCard({
   conversationId,
   fallback,
   tone,
+  className,
 }: {
   link: MiniAppLink;
   conversationId: string;
   fallback: ReactNode;
   tone: "own" | "other";
+  className?: string;
 }) {
   const { t } = useTranslation(NS);
   const query = useMiniApp(link.appId);
@@ -41,29 +43,33 @@ export function MiniAppLinkCard({
     <a
       href={href}
       className={cn(
-        "mt-2 flex w-72 max-w-full items-center gap-3 rounded-2xl border-2 p-3 text-left",
+        "mt-2 flex w-72 max-w-full flex-col gap-2.5 rounded-2xl border-2 p-3 text-left",
         tone === "own" ? "border-on-brand/30 bg-on-brand/10" : "border-line bg-surface text-ink",
+        className,
       )}
       data-testid="mini-app-card"
     >
-      <AppIcon icon={miniApp.icon} name={miniApp.name} />
-      <span className="min-w-0 flex-1">
-        <span
-          className={cn(
-            "flex items-center gap-1 text-[11px] font-bold",
-            tone === "own" ? "text-on-brand/70" : "text-ink-faint",
-          )}
-        >
-          <Sparkles className="size-3" />
-          {t("card.label")}
-        </span>
-        <span className="block truncate font-black">
-          <EmojiText text={miniApp.name} />
+      {/* The name has the card's width (two lines at most); the button goes under it. */}
+      <span className="flex items-center gap-3">
+        <AppIcon icon={miniApp.icon} name={miniApp.name} />
+        <span className="min-w-0 flex-1">
+          <span
+            className={cn(
+              "flex items-center gap-1 text-[11px] font-bold",
+              tone === "own" ? "text-on-brand/70" : "text-ink-faint",
+            )}
+          >
+            <Sparkles className="size-3" />
+            {t("card.label")}
+          </span>
+          <span className="line-clamp-2 font-black break-words">
+            <EmojiText text={miniApp.name} />
+          </span>
         </span>
       </span>
       <span
         className={cn(
-          "rounded-full px-3 py-1 text-sm font-black",
+          "rounded-full py-1.5 text-center text-sm font-black",
           tone === "own" ? "bg-on-brand text-brand-strong" : "bg-brand text-on-brand",
         )}
       >

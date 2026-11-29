@@ -633,9 +633,6 @@ export default {
       handle: {
         hint: "3〜24文字の a-z、0-9、_、-。チャンネルのURLになります",
         available: "このハンドルは使えます！",
-        HANDLE_INVALID: "3〜24文字の a-z、0-9、_、- で入力してね",
-        HANDLE_RESERVED: "このハンドルは使えません",
-        HANDLE_TAKEN: "このハンドルはもう使われています",
       },
       description: "紹介文",
       descriptionPlaceholder: "どんなチャンネルか紹介しよう",

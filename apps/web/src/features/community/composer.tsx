@@ -13,6 +13,7 @@ import { EmojiPicker, EmojiSuggestBar, recordEmojiUse, shortcodesIn } from "#/fe
 import { StampImage, StampPicker } from "#/features/stamps";
 import { cn } from "#/lib/cn";
 import { errorMessage } from "#/lib/errors";
+import { isInputMethodKey } from "#/lib/input-method";
 import { useTranslation } from "#/lib/use-translation";
 import { boardClient, NS } from "./api";
 import {
@@ -78,6 +79,8 @@ export function PostTextArea({
         }}
         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
         onKeyDown={(event) => {
+          // Not mid-conversion: the text sent would still be unconfirmed.
+          if (isInputMethodKey(event)) return;
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && onSubmit) {
             event.preventDefault();
             onSubmit();

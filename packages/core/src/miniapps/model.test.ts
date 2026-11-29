@@ -3,6 +3,8 @@ import {
   admit,
   cardMessage,
   miniAppHref,
+  miniAppLinkAlone,
+  miniAppMessage,
   nextStep,
   opening,
   personOf,
@@ -52,6 +54,20 @@ describe("mini app addresses", () => {
     expect(cardMessage({ title: "日程", text: "", path: "/" }, WEB, ID)).toBe(
       `日程\n${WEB}/miniapps/${ID}`,
     );
+  });
+
+  it("sends a mini app itself as its link alone, which every client draws as its card", () => {
+    const message = miniAppMessage(ID, `${WEB}/chat/x`);
+    expect(message).toBe(`${WEB}/miniapps/${ID}`);
+    expect(readMiniAppLink(message, WEB)).toEqual({ appId: ID, path: "" });
+  });
+
+  it("knows a message that is nothing but a mini app's link", () => {
+    expect(miniAppLinkAlone(` ${WEB}/miniapps/${ID}\n`, WEB)).toEqual({ appId: ID, path: "" });
+    expect(miniAppLinkAlone(`割り勘\n${WEB}/miniapps/${ID}`, WEB)).toBeUndefined();
+    expect(miniAppLinkAlone(`${WEB}/miniapps/${ID} みて`, WEB)).toBeUndefined();
+    expect(miniAppLinkAlone("https://elsewhere.example/miniapps/x", WEB)).toBeUndefined();
+    expect(miniAppLinkAlone("", WEB)).toBeUndefined();
   });
 });
 

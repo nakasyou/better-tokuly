@@ -140,6 +140,7 @@ export async function markRead(
   const askedAt = unreadTotals.version();
   const response = await conversationClient().markRead({ conversationId, messageId });
   storeOwnRead(queryClient, conversationId, response.readSeq, response.unreadCount);
+  unreadTotals.markedRead(queryClient, conversationId, response.readSeq);
   unreadTotals.apply(queryClient, response.unread, askedAt);
 }
 

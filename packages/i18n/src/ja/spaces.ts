@@ -46,7 +46,6 @@ export default {
     tags: "タグ",
     tagsPlaceholder: "#雑談 #ゲーム",
     tagsHint: "スペースで区切ってね（{{count}}こまで）",
-    tooManyTags: "タグは{{count}}こまでだよ",
     audience: "だれが入れる？",
     audienceHint: {
       public: "だれでも見つけて入れるよ",

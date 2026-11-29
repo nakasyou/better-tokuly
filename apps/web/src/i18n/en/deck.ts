@@ -101,6 +101,7 @@ export default {
     switch: "Use the deck",
     switchHint: "Once on, “Deck” appears in the menu on the left",
     open: "Open the deck",
-    storage: "The columns are saved in this browser, per account. Signing out removes them.",
+    storage:
+      "The columns are saved with your account: the same deck on every computer you sign in on.",
   },
 };

@@ -42,6 +42,7 @@ pub(crate) fn profile_asset_holder(slot: &str, user_id: Uuid) -> String {
     format!("identity:{slot}:{user_id}")
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AccountService for Identity {
     async fn get_me(
         &self,
@@ -224,7 +225,6 @@ impl AccountService for Identity {
         let text = request.text.trim();
         ensure!(emoji.graphemes(true).count() <= 2, invalid, "STATUS_INVALID", "status emoji must be one or two emoji");
         ensure!(text.graphemes(true).count() <= 60, invalid, "STATUS_INVALID", "status text must be at most 60 characters");
-        ensure!((0..=30 * 24 * 3600).contains(&request.expires_in_seconds), invalid, "STATUS_INVALID", "status can last at most 30 days");
         let cleared = emoji.is_empty() && text.is_empty();
         let expires_at = (!cleared && request.expires_in_seconds > 0).then(|| Utc::now() + chrono::Duration::seconds(request.expires_in_seconds as i64));
         let mut tx = self.core.db.begin().await?;
@@ -273,7 +273,6 @@ impl AccountService for Identity {
         let encode = |v: &dyn Fn() -> Result<serde_json::Value, serde_json::Error>| v().map_err(|e| AppError::internal(anyhow::anyhow!("settings encode: {e}")));
         let privacy = match req.privacy.as_option() {
             Some(p) => {
-                settings::validate_privacy(p)?;
                 let user = users::get(&self.core, user_id).await?;
                 let mut p = p.clone();
                 // A client that does not know a setting yet keeps what is stored.
@@ -292,10 +291,7 @@ impl AccountService for Identity {
             None => None,
         };
         let appearance = match req.appearance.as_option() {
-            Some(a) => {
-                settings::validate_appearance(a)?;
-                Some(encode(&|| serde_json::to_value(a))?)
-            }
+            Some(a) => Some(encode(&|| serde_json::to_value(a))?),
             None => None,
         };
         let mut tx = self.core.db.begin().await?;

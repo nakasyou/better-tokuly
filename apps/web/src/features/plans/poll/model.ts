@@ -7,9 +7,6 @@ export interface TimeRange {
   end: string;
 }
 
-/** The server takes at most this many candidates. */
-export const MAX_SLOTS = 30;
-
 /**
  * The candidates of a poll from what was picked: every chosen day as a whole
  * day, or every chosen day at each of the times.

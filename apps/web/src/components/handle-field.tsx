@@ -8,12 +8,23 @@ import { Spinner } from "#/components/ui/spinner";
 import { authClient } from "#/lib/api";
 
 /**
+ * Asks whether a handle is free: the reason it is not (`HANDLE_TAKEN`), or
+ * undefined when it is. A person's (and a bot's) by default.
+ */
+export type HandleCheck = (handle: string, signal: AbortSignal) => Promise<string | undefined>;
+
+const accountHandle: HandleCheck = async (handle, signal) => {
+  const result = await authClient().checkHandle({ handle }, { signal });
+  return result.available ? undefined : handleRefusal(result.reason);
+};
+
+/**
  * The validators of a handle field: the rule as typed, and a moment after
- * typing stops, whether the handle is free (`CheckHandle`). `current` is the
- * account's handle, which needs no asking. `available` is the last handle
+ * typing stops, whether the handle is free (`check`). `current` is the
+ * handle already held, which needs no asking. `available` is the last handle
  * the server said is free, for `HandleField` to say so.
  */
-export function useHandleValidators(current?: string) {
+export function useHandleValidators(current?: string, check: HandleCheck = accountHandle) {
   const [available, setAvailable] = useState<string>();
   const validators = {
     onChange: handleRule,
@@ -21,8 +32,8 @@ export function useHandleValidators(current?: string) {
     onChangeAsync: async ({ value, signal }: { value: string; signal: AbortSignal }) => {
       if (value === current || !v.is(handleRule, value)) return undefined;
       try {
-        const result = await authClient().checkHandle({ handle: value }, { signal });
-        if (!result.available) return handleRefusal(result.reason);
+        const refused = await check(value, signal);
+        if (refused) return refused;
         setAvailable(value);
       } catch {
         // Not knowing is no reason to block: saving checks again.
@@ -40,6 +51,8 @@ export function HandleField({
   availableHint,
   available,
   autoComplete,
+  placeholder,
+  namespace,
 }: {
   label: string;
   hint: string;
@@ -49,6 +62,9 @@ export function HandleField({
   available: string | undefined;
   /** `username` on sign-up; `off` where the account already has one. */
   autoComplete: string;
+  placeholder?: string;
+  /** The i18n namespace its reasons are looked up in first. */
+  namespace?: string;
 }) {
   const field = useFieldContext<string>();
   const { isValidating, isTouched, errors } = useStore(field.store, (state) => state.meta);
@@ -58,6 +74,8 @@ export function HandleField({
   return (
     <FormTextField
       live
+      namespace={namespace}
+      placeholder={placeholder}
       input={handleInput}
       label={label}
       hint={free ? <span className="font-bold text-success">{availableHint}</span> : hint}

@@ -106,6 +106,7 @@ impl Dev {
     /// webhooks and its bots.
     pub async fn on_user_deleted(&self, user_id: Uuid) -> AppResult<()> {
         self.forget_account_tokens(user_id).await?;
+        self.remove_account_grants(user_id).await?;
         let bots: Vec<Uuid> =
             sqlx::query_scalar("SELECT user_id FROM dev_bots WHERE owner_id = $1 AND deleted_at IS NULL")
                 .bind(user_id)

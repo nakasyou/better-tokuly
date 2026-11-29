@@ -3,6 +3,8 @@ import {
   DEFAULT_WIDTH,
   EMPTY_LAYOUT,
   FIRST_COLUMNS,
+  layoutForAccount,
+  layoutFromAccount,
   MAX_COLUMNS,
   MAX_WIDTH,
   MIN_WIDTH,
@@ -119,5 +121,34 @@ describe("parseLayout", () => {
       enabled: true,
       columns: [{ id: "a", kind: "notes-home", params: { tag: "x" }, title: "", width: MAX_WIDTH }],
     });
+  });
+});
+
+describe("the layout the account keeps", () => {
+  it("goes there and comes back as it was", () => {
+    const layout = withColumn(withDeckOn(EMPTY_LAYOUT), {
+      kind: "notes-hashtag",
+      params: { tag: "tokuly" },
+      title: "#tokuly",
+    });
+    expect(layoutFromAccount(layoutForAccount(layout))).toEqual(layout);
+  });
+
+  it("keeps a title within what the account takes (100 characters)", () => {
+    const column = {
+      id: "a",
+      kind: "notes-hashtag",
+      params: {},
+      title: "🐱".repeat(150),
+      width: 360,
+    };
+    const deck = layoutForAccount({ enabled: true, columns: [column] });
+    expect(deck.columns[0]?.title).toBe("🐱".repeat(100));
+  });
+
+  it("is read with the same care as a stored one", () => {
+    const column = { id: "a", kind: "notes-home", params: {}, title: "", width: 9999 };
+    const deck = layoutForAccount({ enabled: true, columns: [column, { ...column, width: 300 }] });
+    expect(layoutFromAccount(deck).columns).toEqual([{ ...column, width: MAX_WIDTH }]);
   });
 });

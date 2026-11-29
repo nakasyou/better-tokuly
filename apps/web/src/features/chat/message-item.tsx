@@ -39,9 +39,9 @@ import {
   ForwardedLabel,
   LocationCard,
   MediaContent,
-  MessageLinkCard,
   MessageText,
   ReplyQuote,
+  TextMessage,
 } from "./message-content";
 import { useMessageActions } from "./messages";
 import { CallCard, SystemLine } from "./notice-rows";
@@ -513,8 +513,7 @@ function Bubble({
         <div className={shape}>
           {forwarded}
           {quote}
-          <MessageText message={message} tone={tone} />
-          <MessageLinkCard message={message} tone={tone} />
+          <TextMessage message={message} tone={tone} />
         </div>
       );
     }

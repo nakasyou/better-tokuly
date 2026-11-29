@@ -40,6 +40,7 @@ actpub-httpsig.workspace = true
 httpdate.workspace = true
 icu_locale_core.workspace = true
 webfinger-rs.workspace = true
+psl.workspace = true
 unicode-segmentation.workspace = true
 unicode-properties.workspace = true
 icu_properties.workspace = true

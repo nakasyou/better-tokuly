@@ -19,14 +19,15 @@ fn tally<T>(results: Vec<Result<T, tokuly_testkit::RpcError>>) -> (usize, Vec<St
     (results.iter().filter(|r| r.is_ok()).count(), reasons)
 }
 
-/// Token pairs ever issued to `user` for `app`, and how many of them still work.
-async fn token_pairs(ctx: &Ctx, app: &OAuthApp, user: &tokuly_testkit::TestUser) -> (i64, i64) {
+/// The access tokens and refresh records `user` holds for `app` now: a
+/// revocation removes them.
+async fn live_tokens(ctx: &Ctx, app: &OAuthApp, user: &tokuly_testkit::TestUser) -> (i64, i64) {
     sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE o.revoked_at IS NULL AND o.rotated_at IS NULL)
-         FROM dev_oauth_tokens o JOIN dev_authorizations a ON a.id = o.authorization_id WHERE a.app_id = $1 AND a.user_id = $2",
+        "SELECT (SELECT count(*) FROM dev_oauth_access_tokens WHERE client_id = $1 AND subject = $2),
+                (SELECT count(*) FROM dev_oauth_refresh_tokens WHERE client_id = $1 AND subject = $2)",
     )
-    .bind(Uuid::parse_str(&app.id).unwrap())
-    .bind(user.id)
+    .bind(&app.id)
+    .bind(user.id.to_string())
     .fetch_one(&ctx.app.core.db)
     .await
     .unwrap()
@@ -110,11 +111,13 @@ async fn an_authorization_code_presented_twice_at_once_buys_one_pair_and_loses_i
             .filter(|reply| reply.status != 200)
             .all(|reply| reply.status == 400 && reply.error() == "invalid_grant")
     );
-    // Exactly one of them took the code; a code seen twice was intercepted, so what it bought is revoked.
-    assert_eq!(token_pairs(&ctx, &app, &user).await, (1, 0));
+    // At most one of them took the code (none, when a replay is noticed while it is being
+    // redeemed). The code presented once more afterwards is a replay, and what it bought is revoked.
+    assert_eq!(exchange(&ctx, &app, &code, &verifier).await.error(), "invalid_grant");
+    assert_eq!(live_tokens(&ctx, &app, &user).await, (0, 0));
     if let Some(winner) = winners.first() {
         let access = winner.json()["access_token"].as_str().unwrap().to_owned();
-        assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_REVOKED");
+        assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_INVALID");
     }
 }
 
@@ -169,17 +172,15 @@ async fn an_approved_device_code_is_collected_by_exactly_one_poll() {
     if accepted[0] {
         let collected: Vec<&HttpReply> = polls.iter().filter(|reply| reply.status == 200).collect();
         assert_eq!(collected.len(), 1, "one poll collects the tokens");
-        assert!(polls.iter().filter(|reply| reply.status != 200).all(|reply| reply.error() == "expired_token"));
-        assert_eq!(token_pairs(&ctx, &cli, &user).await, (1, 1));
+        // The others find it spent.
+        assert!(polls.iter().filter(|reply| reply.status != 200).all(|reply| reply.error() == "invalid_grant"));
+        assert_eq!(live_tokens(&ctx, &cli, &user).await, (1, 1));
         assert!(whoami(&ctx, &with_token(&user, collected[0].json()["access_token"].as_str().unwrap())).await.is_ok());
     } else {
-        assert_eq!(
-            polls.iter().filter(|reply| reply.error() == "access_denied").count(),
-            1,
-            "one poll hears the refusal"
-        );
-        assert!(polls.iter().all(|reply| reply.status == 400));
-        assert_eq!(token_pairs(&ctx, &cli, &user).await, (0, 0));
+        // Polls that read the refusal before the code is spent hear it; the rest find it spent.
+        assert!(polls.iter().any(|reply| reply.error() == "access_denied"), "the refusal is heard");
+        assert!(polls.iter().all(|reply| reply.status == 400 && matches!(reply.error().as_str(), "access_denied" | "invalid_grant")));
+        assert_eq!(live_tokens(&ctx, &cli, &user).await, (0, 0));
     }
 }
 
@@ -195,29 +196,35 @@ async fn a_refresh_token_used_twice_at_once_rotates_once_and_then_the_family_is_
             .await
     })
     .await;
+    // At most one request rotates the token: none, when the reuse is noticed while it is being rotated.
     let rotated: Vec<&HttpReply> = replies.iter().filter(|reply| reply.status == 200).collect();
-    assert_eq!(rotated.len(), 1, "one request rotates the token");
+    assert!(rotated.len() <= 1, "{} requests rotated one token", rotated.len());
     assert!(
         replies
             .iter()
             .filter(|reply| reply.status != 200)
             .all(|reply| reply.status == 400 && reply.error() == "invalid_grant")
     );
-    // The others presented a token that had just been retired: that is reuse, and the family dies —
-    // the pair the winner was handed included.
-    assert_eq!(token_pairs(&ctx, &app, &user).await, (2, 0));
-    let new_access = rotated[0].json()["access_token"].as_str().unwrap().to_owned();
-    for access in [&first_access, &new_access] {
-        assert_eq!(whoami(&ctx, &with_token(&user, access)).await.unwrap_err().reason, "TOKEN_REVOKED");
-    }
-    let again = ctx
-        .form(
-            "/oauth/token",
-            app.basic(),
-            &[("grant_type", "refresh_token"), ("refresh_token", rotated[0].json()["refresh_token"].as_str().unwrap())],
-        )
+    // The retired token presented once more afterwards is reuse, and the family dies — the pair a
+    // winner was handed included.
+    let replayed = ctx
+        .form("/oauth/token", app.basic(), &[("grant_type", "refresh_token"), ("refresh_token", &refresh_token)])
         .await;
-    assert_eq!(again.error(), "invalid_grant");
+    assert_eq!(replayed.error(), "invalid_grant");
+    assert_eq!(live_tokens(&ctx, &app, &user).await, (0, 0));
+    assert_eq!(whoami(&ctx, &with_token(&user, &first_access)).await.unwrap_err().reason, "TOKEN_INVALID");
+    if let Some(winner) = rotated.first() {
+        let new_access = winner.json()["access_token"].as_str().unwrap().to_owned();
+        assert_eq!(whoami(&ctx, &with_token(&user, &new_access)).await.unwrap_err().reason, "TOKEN_INVALID");
+        let again = ctx
+            .form(
+                "/oauth/token",
+                app.basic(),
+                &[("grant_type", "refresh_token"), ("refresh_token", winner.json()["refresh_token"].as_str().unwrap())],
+            )
+            .await;
+        assert_eq!(again.error(), "invalid_grant");
+    }
 }
 
 #[tokio::test]

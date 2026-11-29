@@ -46,6 +46,8 @@ hmac.workspace = true
 sha2.workspace = true
 clickhouse.workspace = true
 base62.workspace = true
+# The OAuth 2.1 authorization server; `oauth_store.rs` keeps its records.
+oauth-as = { version = "1.1", features = ["http"] }
 
 [dev-dependencies]
 # The API reference describes every package, and the tests check the access
@@ -79,6 +81,8 @@ tokuly-proto = { workspace = true, features = [
     "wallet",
 ] }
 tokuly-testkit.workspace = true
+# The conformance harness of `oauth-as`, run against `oauth_store.rs`.
+oauth-as = { version = "1.1", features = ["test-util"] }
 # Blocks: an offer and its acceptance are refused across one.
 tokuly-social.workspace = true
 tower.workspace = true

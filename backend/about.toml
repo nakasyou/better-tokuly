@@ -1,0 +1,25 @@
+# The third-party notices of what the server ships (`cargo about generate`, CI and the
+# release archives; see docs/third-party.md). The licences match deny.toml's allow-list and
+# exceptions: a crate under another licence fails here as it fails there.
+accepted = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+  "MIT-0",
+  "0BSD",
+  "CC0-1.0",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "ODbL-1.0",
+]
+# What the binary contains: no build scripts' or tests' own dependencies.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Our own crates are under the repository's licence.
+private = { ignore = true }
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]

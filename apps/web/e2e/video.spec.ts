@@ -404,9 +404,25 @@ test("the handle of a new channel is checked while it is typed", async ({ page, 
   await page.getByLabel("チャンネル名").fill("あとからのチャンネル");
   await page.getByLabel("ハンドル（@からはじまるID）").fill(taken.handle);
   await expect(page.getByText("このハンドルはもう使われています")).toBeVisible();
+  // Pressed anyway, nothing is made, and the button waits for the handle to change.
+  await page.getByRole("button", { name: "チャンネルを作る" }).click();
   await expect(page.getByRole("button", { name: "チャンネルを作る" })).toBeDisabled();
   await page.getByLabel("ハンドル（@からはじまるID）").fill("a!");
-  await expect(page.getByText("3〜24文字の a-z、0-9、_、- で入力してね")).toBeVisible();
+  await expect(page.getByText("3〜24文字の a-z、0-9、_、- で、最初は英数字にしてね")).toBeVisible();
+});
+
+test("a channel's link needs a name, as the server wants: the form says so before sending", async ({
+  page,
+  me: _me,
+}) => {
+  await page.goto("/studio/channels/new");
+  await page.getByRole("button", { name: "リンクを追加" }).click();
+  await page.getByLabel("URL", { exact: true }).fill("https://example.com/blog");
+  await page.getByRole("button", { name: "チャンネルを作る" }).click();
+  const refusal = page.getByText("リンクは5つまで、なまえと http(s) のURLを入れてね");
+  await expect(refusal).toBeVisible();
+  await page.getByLabel("なまえ", { exact: true }).fill("ブログ");
+  await expect(refusal).toBeHidden();
 });
 
 test("a channel is edited — name, art, links — and deleted after typing its handle", async ({

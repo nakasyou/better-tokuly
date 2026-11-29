@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { toDate } from "@tokuly/api";
+import { geo, maxItems, toDate } from "@tokuly/api";
 import { placeEmoji } from "@tokuly/core/places";
 import { Check } from "lucide-react";
 import { useState } from "react";
@@ -26,7 +26,7 @@ import {
 import { GazetteerCredit } from "./credit";
 
 const MAX_MESSAGE = 200;
-const MAX_TAGGED = 20;
+const MAX_TAGGED = maxItems(geo.CheckInRequestSchema, "withUserIds") ?? Infinity;
 /** Places this close to the device are offered for a check-in "here". */
 const NEARBY_METERS = 300;
 

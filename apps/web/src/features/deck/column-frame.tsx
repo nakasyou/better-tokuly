@@ -126,13 +126,25 @@ export function ColumnFrame({
   };
 
   // A link the column can show opens inside it (a plain click: with a modifier key it goes where
-  // the browser takes it).
+  // the browser takes it), also one meant for a new tab: a chat message links every address that
+  // way, and a note of this app belongs in the column. Another site, or a page of the app the
+  // column cannot show, still goes where the link says.
   const openLinksHere = (event: MouseEvent<HTMLElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
       return;
     const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
-    if (open(link.href)) event.preventDefault();
+    if (!link || link.hasAttribute("download")) return;
+    if (open(link.href)) {
+      event.preventDefault();
+      return;
+    }
+    // A page of this app the column cannot show, from a link meant for a new tab (a chat
+    // message's): a new tab, as the link says. Left alone, the link's own handler would take the
+    // whole app there, away from the deck.
+    if (link.target === "_blank" && new URL(link.href).origin === window.location.origin) {
+      event.preventDefault();
+      window.open(link.href, "_blank", "noopener");
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {

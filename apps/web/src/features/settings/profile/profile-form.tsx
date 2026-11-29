@@ -5,6 +5,7 @@ import { graphemes } from "@tokuly/core/format";
 import { profileKeys } from "@tokuly/core/profile";
 import { BIO_MAX, bioRule, displayNameRule, schoolNameRule } from "@tokuly/core/profile/rules";
 import { toast } from "sonner";
+import { HandleField, useHandleValidators } from "#/components/handle-field";
 import { TextField } from "#/components/ui/field";
 import { refuseFields, useAppForm } from "#/components/ui/form";
 import { Skeleton } from "#/components/ui/page";
@@ -12,7 +13,6 @@ import { accountClient, profileClient } from "#/lib/api";
 import { useTranslation } from "#/lib/use-translation";
 import { adoptMe, keys } from "../data";
 import { Group } from "../shell/settings-page";
-import { HandleField, useHandleValidators } from "./handle-field";
 
 /** Which form field an API reason belongs under. */
 const FIELD_OF_REASON = {

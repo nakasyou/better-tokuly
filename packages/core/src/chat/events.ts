@@ -60,11 +60,12 @@ function onCreated(
     return;
   }
   const viewer = before.viewer;
-  const unseen =
-    !mine &&
-    countsAsUnread(message) &&
-    message.seq > before.lastSeq &&
-    !context.readingIds.includes(message.conversationId);
+  const arrived = !mine && countsAsUnread(message) && message.seq > before.lastSeq;
+  const beingRead = context.readingIds.includes(message.conversationId);
+  const unseen = arrived && !beingRead;
+  // Not unread here; the server counts it until the screen reading it has marked it read.
+  if (arrived && beingRead && viewer && !viewer.hidden)
+    sync.totals.awaitRead(queryClient, message.conversationId, message.seq);
   // A hidden conversation comes back with its next message; where it lands is the server's call.
   const counted = unseen && viewer !== undefined && !viewer.hidden;
   const stored = storeCreated(
@@ -120,6 +121,7 @@ function onRead(
   sync: ChatSync,
 ): void {
   if (event.userId !== context.myId) return;
+  sync.totals.markedRead(queryClient, event.conversationId, event.readSeq);
   // Read on another device (or by sending): the badges clear here too.
   const conversation = readConversation(queryClient, event.conversationId);
   if (!conversation?.viewer || conversation.viewer.readSeq >= event.readSeq) return;

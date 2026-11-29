@@ -6,7 +6,13 @@ import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
 import { Avatar } from "#/components/avatar";
 import { useEmojiText } from "#/features/emoji/emoji-text";
-import { MessageMiniAppCard, miniAppLinkOf, openMiniApp } from "#/features/miniapps/card";
+import {
+  MessageMiniAppCard,
+  MiniAppCard,
+  miniAppAlone,
+  miniAppLinkOf,
+  openMiniApp,
+} from "#/features/miniapps/card";
 import { StampImage } from "#/features/stamps/stamp-image";
 import { SERVER_URL } from "#/lib/config";
 import { BotMark } from "./bot";
@@ -128,6 +134,7 @@ export function MessageBubble({
 
   const mine = message.sender?.id === myId;
   const hasText = message.text.length > 0 && !message.deleted;
+  const alone = hasText ? miniAppAlone(message.text) : undefined;
   // A stamp stands on its own, without a bubble around it.
   const stamp =
     message.kind === chat.MessageKind.STAMP && !message.deleted ? message.stamp : undefined;
@@ -179,6 +186,15 @@ export function MessageBubble({
             <Text className={`text-sm italic ${mine ? "text-on-brand" : "text-ink-soft"}`}>
               {t("message.deleted")}
             </Text>
+          ) : hasText && alone ? (
+            // Nothing but a mini app's link (sent from the store): its card, and the
+            // address only when the card cannot show.
+            <MiniAppCard
+              link={alone}
+              conversationId={message.conversationId}
+              mine={mine}
+              fallback={<MessageText message={message} mine={mine} />}
+            />
           ) : hasText ? (
             <>
               <MessageText message={message} mine={mine} />

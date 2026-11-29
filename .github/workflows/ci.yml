@@ -45,11 +45,13 @@ jobs:
       studio-shell: ${{ steps.filter.outputs.studio-shell }}
       packages-js: ${{ steps.filter.outputs.packages }}
       workflows: ${{ steps.filter.outputs.workflows }}
+      images: ${{ steps.filter.outputs.images }}
       test-parts: ${{ steps.parts.outputs.list }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       # A push is compared with the commit before it. On main nearly every run is cancelled by the
       # next merge (see `concurrency`), and what a cancelled run did not check, the next one would
       # not check either: a push is compared with the last commit whose run finished instead.
@@ -123,6 +125,7 @@ jobs:
             studio-shell:
               - 'apps/studio/src-tauri/**'
               - 'backend/rust-toolchain.toml'
+              - '.github/actions/setup-rust/**'
               - '.github/workflows/ci.yml'
             packages:
               - 'packages/**'
@@ -134,6 +137,26 @@ jobs:
               - '.github/actions/setup-js/**'
             workflows:
               - '.github/**'
+            # What the images are built from beyond the source the other jobs already build:
+            # the Dockerfiles and their contexts, the toolchain, the lock files, what only an image copies.
+            images:
+              - 'infra/docker/**'
+              - 'infra/tiles/**'
+              - 'infra/postgres/**'
+              - '.dockerignore'
+              - 'backend/rust-toolchain.toml'
+              - 'backend/Cargo.lock'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'patches/**'
+              - 'tsconfig.base.json'
+              - 'buf.yaml'
+              - 'buf.lock'
+              - 'tools/ci/third-party-notices.sh'
+              - 'docs/third-party.md'
+              - 'LICENSE'
+              - '.github/workflows/ci.yml'
       - name: Choose the crates to build and test
         id: packages
         env:
@@ -147,6 +170,46 @@ jobs:
           echo "touched=$touched" >> "$GITHUB_OUTPUT"
       - id: parts
         run: echo "list=[$(seq -s , 1 "$BACKEND_TEST_PARTS")]" >> "$GITHUB_OUTPUT"
+
+  # ── Images ──────────────────────────────────────────────────────────────────
+  # The images are otherwise built only on main (stack.yml, e2e.yml): a pull request that changes
+  # what they are built from builds them here, for amd64, as the Stack workflow does. Nothing is
+  # pushed, and the layer caches main saved are only read.
+  images-build:
+    name: "Images: build (amd64)"
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.images == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      REGISTRY: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The backend first and alone, as in images.yml (next to the web build it ran out of memory).
+      - name: Backend
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/backend.Dockerfile
+          build-args: CARGO_BUILD_JOBS=4
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/ci-cache:backend-release-amd64
+      - name: Web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/web.Dockerfile
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/ci-cache:web-main
+      - name: Tiles
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: infra/tiles
+      - name: Postgres
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: infra/postgres
 
   # ── Workflows ───────────────────────────────────────────────────────────────
   # zizmor over every workflow and action (.github/zizmor.yml says which audits run). Among
@@ -177,6 +240,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           setup_only: true
@@ -189,6 +254,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           setup_only: true
@@ -208,10 +275,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           setup_only: true
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
       # Saved on main only, read by pull requests: per-branch caches would fill the 10 GB limit.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -256,7 +325,9 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-rust
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-rust
         with:
           components: clippy, rustfmt
       - name: Formatting
@@ -290,11 +361,13 @@ jobs:
       RUSTUP_TOOLCHAIN: "1.95.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           setup_only: true
           version: 1.75.0
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -319,6 +392,8 @@ jobs:
         part: ${{ fromJSON(needs.changes.outputs.test-parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # `tokuly-proto`'s tests read the API's descriptors through `buf build` (tests/reasons.rs).
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
@@ -351,6 +426,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: tools/ci/domain-boundaries.py
 
   # The latest stable release's schema upgrades to this one and ends up as a fresh
@@ -366,6 +443,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
       - name: PostgreSQL 18 client
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
@@ -388,10 +466,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           setup_only: true
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
       # Runs on pull requests only: starts from main's cache of the build job (same toolchain
       # and settings), saves nothing.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -417,7 +497,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       # The web app and the client packages (`pnpm format:web` fixes what can be fixed).
       - run: pnpm lint:web
 
@@ -429,7 +511,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - name: Write the route tree (the build does)
         run: pnpm --filter @tokuly/web build
       - run: pnpm --filter @tokuly/web typecheck
@@ -442,7 +526,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter @tokuly/web test
 
   web-build:
@@ -453,7 +539,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter @tokuly/web build
       # What the first page of each route downloads must stay within apps/web/startup-budget.json.
       - run: pnpm --filter @tokuly/web size --check
@@ -467,7 +555,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter "./packages/*" run --if-present test
 
   packages-typecheck:
@@ -478,7 +568,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter "./packages/*" run --if-present typecheck
 
   # ── Phone app ───────────────────────────────────────────────────────────────
@@ -490,7 +582,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter @tokuly/mobile typecheck
 
   mobile-lint:
@@ -501,7 +595,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter @tokuly/mobile lint
 
   mobile-test:
@@ -512,7 +608,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter @tokuly/mobile test --ci
 
   mobile-bundle:
@@ -523,7 +621,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm --filter @tokuly/mobile export
 
   # ── Desktop studio ──────────────────────────────────────────────────────────
@@ -535,7 +635,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - run: pnpm exec biome ci apps/studio
       - run: pnpm --filter @tokuly/studio typecheck
       - run: pnpm --filter @tokuly/studio test
@@ -552,17 +654,16 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: The webview's development packages
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
             libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev libdbus-1-dev
-      # The backend's pinned Rust, with the linters the backend's set-up leaves out.
-      - id: rust
-        run: echo "toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' backend/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+      # The backend's pinned Rust, with the linters.
+      - uses: $/.github/actions/setup-rust
         with:
-          toolchain: ${{ steps.rust.outputs.toolchain }}
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

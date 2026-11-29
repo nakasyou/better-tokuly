@@ -1,5 +1,7 @@
 # Dependency updates, once a week, grouped so that a week is a handful of
 # pull requests and not sixty. Security updates come on their own, at once.
+# Other updates wait until a release is a week old: a compromised version is
+# usually taken down within days, before it would reach us.
 #
 # Third-party actions are pinned to a commit (the tag is in the comment
 # beside it): a tag can be moved to other code, a commit cannot. Dependabot
@@ -11,6 +13,7 @@ updates:
     schedule: { interval: weekly, day: monday }
     groups:
       actions: { patterns: ["*"] }
+    cooldown: { default-days: 7 }
 
   - package-ecosystem: cargo
     directory: /backend
@@ -19,6 +22,7 @@ updates:
     groups:
       rust-patch-and-minor:
         update-types: [minor, patch]
+    cooldown: { default-days: 7 }
 
   # The pnpm workspace: the catalog in pnpm-workspace.yaml and every package.json.
   - package-ecosystem: npm
@@ -49,12 +53,14 @@ updates:
       - dependency-name: "@maplibre/maplibre-react-native"
       - dependency-name: react
       - dependency-name: react-dom
+    cooldown: { default-days: 7 }
 
   - package-ecosystem: docker
     directories: ["/infra/docker", "/infra/postgres", "/infra/tiles"]
     schedule: { interval: weekly, day: monday }
     groups:
       base-images: { patterns: ["*"] }
+    cooldown: { default-days: 7 }
 
   # The images of compose.yaml and compose.dev.yaml (keep the two in step).
   - package-ecosystem: docker-compose
@@ -62,3 +68,4 @@ updates:
     schedule: { interval: weekly, day: monday }
     groups:
       stack-images: { patterns: ["*"] }
+    cooldown: { default-days: 7 }

@@ -1,28 +1,35 @@
 //! The plain HTTP endpoints of the developer platform: what OAuth
 //! libraries, CLIs and code generators call without speaking Connect.
 //!
-//! - `POST /oauth/token` — RFC 6749 section 3.2 (form in, JSON out)
+//! - `POST /oauth/token` — RFC 6749 section 3.2
 //! - `POST /oauth/revoke` — RFC 7009
 //! - `POST /oauth/device_authorization` — RFC 8628
 //! - `GET /.well-known/oauth-authorization-server` — RFC 8414
 //! - `GET /reference/descriptor.binpb` — the API's descriptor set
-use std::{collections::HashMap, time::Duration};
+//!
+//! The first three are `oauth-as`'s HTTP service (it parses the request,
+//! authenticates the client and writes the RFC's answer). In front of it:
+//! the limits per address, the frame of the credentials (`oauth_edge.rs`),
+//! and what Tokuly refuses that the library does not know about — a grant
+//! of a suspended or deleted account, a code or device approved by a session
+//! that has been revoked since.
+use std::time::Duration;
 
 use axum::{
     Extension, Json, Router,
     body::Bytes,
     extract::State,
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use base64::Engine as _;
-use tokuly_core::auth::ClientMeta;
+use oauth_as::{ErrorCode, ErrorResponse, store::Storage as _};
+use tokuly_core::{auth::ClientMeta, prelude::*};
 
 use crate::{
     Dev,
-    oauth::{ClientCredentials, GRANT_DEVICE_CODE, OAuthError, OAuthResult},
-    scopes,
+    oauth::issuer,
+    oauth_edge::{Endpoint, Form, outgoing},
 };
 
 /// Requests one address may make to the OAuth endpoints per minute.
@@ -31,6 +38,7 @@ const REQUESTS_PER_MINUTE: u32 = 120;
 /// waits a quarter of an hour for a person.
 const DEVICE_STARTS_PER_MINUTE: u32 = 20;
 const MAX_FORM_BYTES: usize = 16 * 1024;
+const GRANT_DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 pub(crate) fn routes(dev: Dev) -> Router {
     Router::new()
@@ -42,85 +50,133 @@ pub(crate) fn routes(dev: Dev) -> Router {
         .with_state(dev)
 }
 
-/// `Authorization: Basic` credentials; both halves are form-urlencoded
-/// (RFC 6749 section 2.3.1).
-fn basic_credentials(headers: &HeaderMap) -> OAuthResult<Option<(String, String)>> {
-    let Some(value) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else { return Ok(None) };
-    let Some(encoded) = value.strip_prefix("Basic ").or_else(|| value.strip_prefix("basic ")) else { return Ok(None) };
-    let malformed = || OAuthError::new("invalid_client", "malformed Basic credentials");
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded.trim())
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or_else(malformed)?;
-    let (id, secret) = decoded.split_once(':').ok_or_else(malformed)?;
-    let decode = |part: &str| {
-        url::form_urlencoded::parse(part.as_bytes()).next().map(|(key, _)| key.into_owned()).unwrap_or_default()
-    };
-    Ok(Some((decode(id), decode(secret))))
-}
-
-/// A parsed OAuth request: the form and the client's credentials.
-struct OAuthRequest {
-    form: HashMap<String, String>,
-    credentials: ClientCredentials,
-    used_basic: bool,
-}
-
-impl OAuthRequest {
-    async fn read(dev: &Dev, client: &ClientMeta, headers: &HeaderMap, body: &Bytes) -> OAuthResult<Self> {
-        dev.core
-            .cache
-            .rate_limit(&format!("dev-oauth:{}", client.ip), REQUESTS_PER_MINUTE, Duration::from_secs(60))
-            .await?;
-        let content_type = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
-        if !content_type.to_ascii_lowercase().starts_with("application/x-www-form-urlencoded")
-            || body.len() > MAX_FORM_BYTES
-        {
-            return Err(OAuthError::new("invalid_request", "the body must be application/x-www-form-urlencoded"));
-        }
-        let mut form = HashMap::new();
-        for (key, value) in url::form_urlencoded::parse(body) {
-            // RFC 6749 section 3.2: parameters must not be repeated.
-            if form.insert(key.into_owned(), value.into_owned()).is_some() {
-                return Err(OAuthError::new("invalid_request", "a parameter is repeated"));
-            }
-        }
-        let basic = basic_credentials(headers)?;
-        let used_basic = basic.is_some();
-        let credentials = ClientCredentials {
-            basic,
-            body_id: form.get("client_id").filter(|v| !v.is_empty()).cloned(),
-            body_secret: form.get("client_secret").filter(|v| !v.is_empty()).cloned(),
-        };
-        Ok(Self { form, credentials, used_basic })
-    }
-}
-
-fn no_store(mut response: Response) -> Response {
-    // RFC 6749 section 5.1: token responses are never cached.
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response.headers_mut().insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+/// An answer in the RFC 6749 section 5.2 shape, never cached.
+fn refusal(status: StatusCode, error: ErrorCode, description: &'static str) -> Response {
+    let mut response = (status, Json(ErrorResponse::new(error).with_description(description))).into_response();
+    no_store(response.headers_mut());
     response
 }
 
-fn error_response(error: &OAuthError, used_basic: bool) -> Response {
-    let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST);
-    let mut response =
-        (status, Json(serde_json::json!({ "error": error.error, "error_description": error.description })))
-            .into_response();
-    if status == StatusCode::UNAUTHORIZED && used_basic {
-        // RFC 6749 section 5.2: answer the scheme the client used.
-        response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(r#"Basic realm="tokuly""#));
-    }
-    no_store(response)
+fn no_store(headers: &mut HeaderMap) {
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
 }
 
-fn respond<T: serde::Serialize>(result: OAuthResult<T>, used_basic: bool) -> Response {
-    match result {
-        Ok(body) => no_store(Json(body).into_response()),
-        Err(error) => error_response(&error, used_basic),
+fn too_many_requests() -> Response {
+    refusal(StatusCode::TOO_MANY_REQUESTS, ErrorCode::SlowDown, "too many requests")
+}
+
+fn server_error() -> Response {
+    refusal(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::ServerError, "the request could not be processed")
+}
+
+/// Holds an address to its budget for the OAuth endpoints.
+async fn limit(dev: &Dev, client: &Option<Extension<ClientMeta>>, what: &str, max: u32) -> Result<(), Response> {
+    let ip = client.as_ref().map(|Extension(meta)| meta.ip.clone()).unwrap_or_default();
+    match dev.core.cache.rate_limit(&format!("{what}:{ip}"), max, Duration::from_secs(60)).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.code == connectrpc::ErrorCode::ResourceExhausted => Err(too_many_requests()),
+        Err(error) => {
+            tracing::error!(error = %error, "OAuth rate limit unavailable");
+            Err(server_error())
+        }
     }
+}
+
+/// Reads a form request for `endpoint`, its credentials out of the frame.
+fn read_form(endpoint: Endpoint, headers: &HeaderMap, body: &Bytes) -> Result<Form, Response> {
+    let content_type = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    if !content_type.to_ascii_lowercase().starts_with("application/x-www-form-urlencoded")
+        || body.len() > MAX_FORM_BYTES
+    {
+        return Err(refusal(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            "the body must be application/x-www-form-urlencoded",
+        ));
+    }
+    Form::incoming(endpoint, body)
+        .ok_or_else(|| refusal(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "a parameter is repeated"))
+}
+
+/// Hands the request to the library's service at the path it serves
+/// `endpoint` on, and puts the credentials of a successful answer back in
+/// the frame.
+async fn serve(dev: &Dev, endpoint: Endpoint, headers: &HeaderMap, form: &Form) -> Response {
+    let base = issuer(&dev.core);
+    let url = match endpoint {
+        Endpoint::Token => format!("{base}/oauth/token"),
+        Endpoint::Revocation => format!("{base}/oauth/revoke"),
+        Endpoint::DeviceAuthorization => format!("{base}/oauth/device_authorization"),
+    };
+    let path = url::Url::parse(&url).map(|url| url.path().to_owned()).unwrap_or_default();
+    let mut request = http::Request::builder().method(Method::POST).uri(path);
+    for name in [header::CONTENT_TYPE, header::AUTHORIZATION] {
+        if let Some(value) = headers.get(&name) {
+            request = request.header(name, value);
+        }
+    }
+    let Ok(request) = request.body(oauth_as::http::Body::from(form.encode())) else { return server_error() };
+    let (parts, body) = dev.oauth().service.handle(request).await.into_parts();
+    let body = body.into_bytes();
+    let body = if parts.status.is_success() && !body.is_empty() {
+        match outgoing(&body) {
+            Some(framed) => Bytes::from(framed),
+            None => {
+                tracing::error!("oauth-as answered with a credential of another shape");
+                return server_error();
+            }
+        }
+    } else {
+        body
+    };
+    let mut response = Response::from_parts(parts, axum::body::Body::from(body));
+    response.headers_mut().remove(header::CONTENT_LENGTH);
+    response
+}
+
+/// What the library cannot know: the person behind the grant is suspended
+/// or gone, or the session that approved it was revoked. Answered as the
+/// RFC answers a grant that is no good, before the library spends it.
+async fn refused_grant(dev: &Dev, form: &Form) -> AppResult<Option<Response>> {
+    let store = dev.oauth_store();
+    let bad_grant =
+        || refusal(StatusCode::BAD_REQUEST, ErrorCode::InvalidGrant, "the grant is invalid, expired or revoked");
+    let storage = |e: oauth_as::store::StorageError| AppError::internal(anyhow::anyhow!(e));
+    match form.get("grant_type") {
+        Some("authorization_code") => {
+            let Some(code) = form.get("code") else { return Ok(None) };
+            let Some((_, subject)) = store.code_subject(code).await.map_err(storage)? else { return Ok(None) };
+            if dev.account_gone(&subject).await? || dev.approval_revoked(code).await? {
+                return Ok(Some(bad_grant()));
+            }
+        }
+        Some("refresh_token") => {
+            let Some(refresh_token) = form.get("refresh_token") else { return Ok(None) };
+            let Some((_, Some(subject))) = store.refresh_subject(refresh_token).await.map_err(storage)? else {
+                return Ok(None);
+            };
+            if dev.account_gone(&subject).await? {
+                return Ok(Some(bad_grant()));
+            }
+        }
+        Some(GRANT_DEVICE_CODE) => {
+            let Some(device_code) = form.get("device_code") else { return Ok(None) };
+            let Some(grant) = store.get_device_grant(device_code).await.map_err(storage)? else { return Ok(None) };
+            let oauth_as::DeviceGrantState::Approved { subject } = &grant.state else { return Ok(None) };
+            if dev.account_gone(subject).await? || dev.approval_revoked(device_code).await? {
+                // The approval is worth nothing: so is the device code.
+                store.take_device_grant(device_code).await.map_err(storage)?;
+                return Ok(Some(refusal(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::ExpiredToken,
+                    "the device code is invalid or has expired",
+                )));
+            }
+        }
+        _ => {}
+    }
+    Ok(None)
 }
 
 async fn token(
@@ -129,10 +185,20 @@ async fn token(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let client = client.map(|Extension(meta)| meta).unwrap_or_default();
-    match OAuthRequest::read(&dev, &client, &headers, &body).await {
-        Ok(request) => respond(dev.token_request(&request.credentials, &request.form).await, request.used_basic),
-        Err(error) => error_response(&error, false),
+    if let Err(limited) = limit(&dev, &client, "dev-oauth", REQUESTS_PER_MINUTE).await {
+        return limited;
+    }
+    let form = match read_form(Endpoint::Token, &headers, &body) {
+        Ok(form) => form,
+        Err(refused) => return refused,
+    };
+    match refused_grant(&dev, &form).await {
+        Ok(Some(refused)) => refused,
+        Ok(None) => serve(&dev, Endpoint::Token, &headers, &form).await,
+        Err(error) => {
+            tracing::error!(error = %error, "OAuth grant check failed");
+            server_error()
+        }
     }
 }
 
@@ -142,14 +208,12 @@ async fn revoke(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let client = client.map(|Extension(meta)| meta).unwrap_or_default();
-    match OAuthRequest::read(&dev, &client, &headers, &body).await {
-        // RFC 7009 section 2.2: an empty 200.
-        Ok(request) => match dev.revoke_request(&request.credentials, &request.form).await {
-            Ok(()) => no_store(StatusCode::OK.into_response()),
-            Err(error) => error_response(&error, request.used_basic),
-        },
-        Err(error) => error_response(&error, false),
+    if let Err(limited) = limit(&dev, &client, "dev-oauth", REQUESTS_PER_MINUTE).await {
+        return limited;
+    }
+    match read_form(Endpoint::Revocation, &headers, &body) {
+        Ok(form) => serve(&dev, Endpoint::Revocation, &headers, &form).await,
+        Err(refused) => refused,
     }
 }
 
@@ -159,40 +223,21 @@ async fn device_authorization(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let client = client.map(|Extension(meta)| meta).unwrap_or_default();
-    if let Err(limited) = dev
-        .core
-        .cache
-        .rate_limit(&format!("dev-device-start:{}", client.ip), DEVICE_STARTS_PER_MINUTE, Duration::from_secs(60))
-        .await
-    {
-        return error_response(&OAuthError::from(limited), false);
+    if let Err(limited) = limit(&dev, &client, "dev-device-start", DEVICE_STARTS_PER_MINUTE).await {
+        return limited;
     }
-    match OAuthRequest::read(&dev, &client, &headers, &body).await {
-        Ok(request) => respond(dev.device_authorization(&request.credentials, &request.form).await, request.used_basic),
-        Err(error) => error_response(&error, false),
+    if let Err(limited) = limit(&dev, &client, "dev-oauth", REQUESTS_PER_MINUTE).await {
+        return limited;
+    }
+    match read_form(Endpoint::DeviceAuthorization, &headers, &body) {
+        Ok(form) => serve(&dev, Endpoint::DeviceAuthorization, &headers, &form).await,
+        Err(refused) => refused,
     }
 }
 
-/// Authorization server metadata (RFC 8414), so clients configure
-/// themselves from one URL.
-async fn metadata(State(dev): State<Dev>) -> Json<serde_json::Value> {
-    let issuer = dev.issuer();
-    Json(serde_json::json!({
-        "issuer": issuer,
-        "authorization_endpoint": dev.core.web_url("/oauth/authorize"),
-        "token_endpoint": format!("{issuer}/oauth/token"),
-        "revocation_endpoint": format!("{issuer}/oauth/revoke"),
-        "device_authorization_endpoint": format!("{issuer}/oauth/device_authorization"),
-        "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code", "refresh_token", GRANT_DEVICE_CODE],
-        "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
-        "revocation_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
-        "scopes_supported": scopes::catalogue().into_iter().map(|scope| scope.scope).collect::<Vec<_>>(),
-        "authorization_response_iss_parameter_supported": true,
-        "service_documentation": dev.core.web_url("/developers"),
-    }))
+/// Authorization server metadata (RFC 8414), the library's document.
+async fn metadata(State(dev): State<Dev>) -> Response {
+    Json(dev.oauth().server.metadata()).into_response()
 }
 
 /// The `google.protobuf.FileDescriptorSet` of the whole API, for code
@@ -205,30 +250,4 @@ async fn descriptor(State(dev): State<Dev>, client: Option<Extension<ClientMeta>
     }
     let headers = [(header::CONTENT_TYPE, "application/x-protobuf"), (header::CACHE_CONTROL, "public, max-age=300")];
     (headers, tokuly_proto::FILE_DESCRIPTOR_SET).into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn basic(value: &str) -> OAuthResult<Option<(String, String)>> {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, HeaderValue::from_str(value).unwrap());
-        basic_credentials(&headers)
-    }
-
-    #[test]
-    fn basic_credentials_are_form_decoded() {
-        let encode = |raw: &str| format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(raw));
-        assert_eq!(basic(&encode("client:secret")).unwrap(), Some(("client".to_owned(), "secret".to_owned())));
-        assert_eq!(
-            basic(&encode("my%20app:p%3Ass+word")).unwrap(),
-            Some(("my app".to_owned(), "p:ss word".to_owned()))
-        );
-        assert_eq!(basic(&encode("no-colon")).unwrap_err().error, "invalid_client");
-        assert_eq!(basic("Basic !!!").unwrap_err().error, "invalid_client");
-        // Another scheme is simply not client authentication.
-        assert_eq!(basic("Bearer abc").unwrap(), None);
-        assert_eq!(basic_credentials(&HeaderMap::new()).unwrap(), None);
-    }
 }

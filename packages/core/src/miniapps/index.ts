@@ -11,6 +11,8 @@ export {
   HAND_OVER_TIMEOUT_MS,
   type MiniAppLink,
   miniAppHref,
+  miniAppLinkAlone,
+  miniAppMessage,
   nextStep,
   opening,
   personOf,

@@ -624,6 +624,7 @@ export default {
   },
 
   errors: {
+    INVALID_CREDENTIALS: "いまのパスワードがちがいます",
     BIO_TOO_LONG: "ひとことは300文字までにしてね",
     SCHOOL_NAME_INVALID: "学校名は60文字までにしてね",
     SETTINGS_INVALID: "この設定は保存できませんでした",

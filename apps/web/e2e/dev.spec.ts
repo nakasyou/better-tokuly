@@ -423,13 +423,18 @@ test("the device flow: the code is typed, checked against the device, and approv
   await page.getByRole("button", { name: "許可する", exact: true }).click();
   await expect(page.getByText("連携できました!")).toBeVisible();
 
-  // The waiting device gets its token (it may be told to slow down once first).
+  // The waiting device gets its token, polling as RFC 8628 section 3.5 asks: every `interval`
+  // seconds, five more after each `slow_down`.
   let accessToken = "";
-  await expect(async () => {
-    const answer = (await (await poll()).json()) as { access_token?: string };
-    expect(answer.access_token).toBeTruthy();
+  let intervalMs = 5_000;
+  for (let attempt = 0; attempt < 6 && accessToken === ""; attempt++) {
+    await page.waitForTimeout(intervalMs);
+    const answer = (await (await poll()).json()) as { access_token?: string; error?: string };
+    if (answer.error === "slow_down") intervalMs += 5_000;
+    else if (answer.error) expect(answer.error).toBe("authorization_pending");
     accessToken = answer.access_token ?? "";
-  }).toPass({ timeout: 30_000, intervals: [6_000] });
+  }
+  expect(accessToken).toBeTruthy();
   const whoAmI = await callWithToken(request, `${TOKENS}/GetCurrentToken`, accessToken);
   expect(whoAmI.json.kind).toBe("CREDENTIAL_KIND_APP");
 

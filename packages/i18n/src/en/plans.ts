@@ -448,11 +448,6 @@ export default {
       deadlineHint: "The poll closes by itself at that time",
       description: "Notes",
       descriptionPlaceholder: "Possible places, budget…",
-      errors: {
-        title: "Say what the poll is for",
-        slots: "Choose candidate days",
-        tooMany: "At most {{max}} options",
-      },
     },
   },
   countdown: {

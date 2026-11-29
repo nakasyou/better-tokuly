@@ -1,11 +1,9 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { refreshMembership, storeCommunity } from "@tokuly/core/community";
-import { useState } from "react";
 import { toast } from "sonner";
-import { Button } from "#/components/ui/button";
+import { refuseFields, useAppForm } from "#/components/ui/form";
 import { Page } from "#/components/ui/page";
-import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
 import { communityClient, NS, useMyCommunities } from "./api";
 import {
@@ -15,7 +13,7 @@ import {
   draftRules,
   draftTags,
   emptyDraft,
-  useHandleCheck,
+  FIELD_OF_REASON,
 } from "./community-form";
 import { Notice } from "./parts";
 
@@ -24,32 +22,32 @@ export function CreateCommunityScreen() {
   const { t } = useTranslation(NS);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState(emptyDraft);
   const mine = useMyCommunities();
-  const check = useHandleCheck(draft.handle);
   const atLimit = mine.maxOwned > 0 && mine.ownedCount >= mine.maxOwned;
 
-  const create = useMutation({
-    mutationFn: () =>
-      communityClient().createCommunity({
-        ...draftFields(draft),
-        tags: draftTags(draft),
-        rules: draftRules(draft),
-        joinQuestions: draftQuestions(draft),
-        iconAssetId: draft.icon?.assetId ?? "",
-        bannerAssetId: draft.banner?.assetId ?? "",
-      }),
-    onSuccess: ({ community }) => {
-      if (!community) return;
-      storeCommunity(queryClient, community);
-      refreshMembership(queryClient);
-      toast.success(t("create.done"), { icon: "🎉" });
-      void navigate({ to: "/g/$handle", params: { handle: community.handle } });
+  const form = useAppForm({
+    defaultValues: emptyDraft(),
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        const { community } = await communityClient().createCommunity({
+          ...draftFields(value),
+          tags: draftTags(value),
+          rules: draftRules(value),
+          joinQuestions: draftQuestions(value),
+          iconAssetId: value.icon?.assetId ?? "",
+          bannerAssetId: value.banner?.assetId ?? "",
+        });
+        if (!community) return;
+        storeCommunity(queryClient, community);
+        refreshMembership(queryClient);
+        toast.success(t("create.done"), { icon: "🎉" });
+        void navigate({ to: "/g/$handle", params: { handle: community.handle } });
+      } catch (error) {
+        const text = refuseFields(formApi, error, FIELD_OF_REASON, NS);
+        if (text) toast.error(text);
+      }
     },
-    onError: (error) => toast.error(errorMessage(error, { namespace: NS })),
   });
-  const ready =
-    Boolean(draft.name.trim()) && draft.handle.length >= 3 && check.settled && check.available;
 
   return (
     <Page title={t("create.title")} back="/communities">
@@ -59,17 +57,14 @@ export function CreateCommunityScreen() {
           {t("create.limit", { count: mine.maxOwned })}
         </Notice>
       )}
-      <CommunityFields draft={draft} onChange={setDraft} />
-      <Button
-        block
-        size="lg"
-        className="mt-6"
-        loading={create.isPending}
-        disabled={!ready || atLimit}
-        onClick={() => create.mutate()}
-      >
-        {t("create.action")}
-      </Button>
+      <form.AppForm>
+        <form.Form>
+          <CommunityFields form={form} current={undefined} />
+          <form.SubmitButton block size="lg" className="mt-6" disabled={atLimit}>
+            {t("create.action")}
+          </form.SubmitButton>
+        </form.Form>
+      </form.AppForm>
     </Page>
   );
 }

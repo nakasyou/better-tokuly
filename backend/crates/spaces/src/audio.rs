@@ -19,7 +19,7 @@
 use std::time::Duration;
 
 use tokuly_core::{
-    livekit::{self, LiveKit, ParticipantUpdate, Permission, RoomOptions, TokenOptions, TrackSource},
+    livekit::{self, CreateRoomOptions, LiveKit, UpdateParticipantOptions, VideoGrants, proto},
     prelude::*,
 };
 use tokuly_proto::spaces as pb;
@@ -49,15 +49,34 @@ fn audio_not_configured() -> AppError {
 /// Listeners are hidden: LiveKit tells the other clients in a room who is
 /// connected, and who is merely listening is not everybody's to know (see
 /// `list_participants`). Coming on stage lifts it.
-pub(crate) fn permission(role: i16) -> Permission {
+pub(crate) fn permission(role: i16) -> proto::ParticipantPermission {
     let stage = rules::on_stage(role);
-    Permission {
+    proto::ParticipantPermission {
         can_subscribe: true,
         can_publish: stage,
         can_publish_data: false,
-        can_publish_sources: vec![TrackSource::Microphone],
+        can_publish_sources: vec![proto::TrackSource::Microphone as i32],
         hidden: !stage,
         can_update_metadata: false,
+        ..Default::default()
+    }
+}
+
+/// The grant of a token for `room` that carries [`permission`]: every
+/// right spelled out, since LiveKit grants what a token leaves out.
+pub(crate) fn grants(room: &str, role: i16) -> VideoGrants {
+    let permission = permission(role);
+    let sources = permission.can_publish_sources.iter().filter_map(|source| proto::TrackSource::try_from(*source).ok());
+    VideoGrants {
+        room: room.to_owned(),
+        room_join: true,
+        can_publish: Some(permission.can_publish),
+        can_subscribe: Some(permission.can_subscribe),
+        can_publish_data: Some(permission.can_publish_data),
+        can_publish_sources: sources.map(livekit::source_grant).collect(),
+        can_update_own_metadata: Some(permission.can_update_metadata),
+        hidden: permission.hidden,
+        ..Default::default()
     }
 }
 
@@ -67,17 +86,22 @@ pub(crate) fn metadata(role: i16) -> String {
 }
 
 /// The token someone with `role` connects to `room` with.
-pub(crate) fn token_options(room: &str, user_id: Uuid, name: &str, role: i16, ttl: Duration) -> TokenOptions {
-    let permission = permission(role);
-    TokenOptions::join(room, &user_id.to_string())
-        .name(name)
-        .metadata(metadata(role))
-        .publish(permission.can_publish)
-        .subscribe(permission.can_subscribe)
-        .publish_data(permission.can_publish_data)
-        .sources(&permission.can_publish_sources)
-        .hidden(permission.hidden)
-        .ttl(ttl)
+pub(crate) fn token(
+    livekit: &LiveKit,
+    room: &str,
+    user_id: Uuid,
+    name: &str,
+    role: i16,
+    ttl: Duration,
+) -> AppResult<String> {
+    livekit.token(|token| {
+        token
+            .with_identity(&user_id.to_string())
+            .with_name(name)
+            .with_metadata(&metadata(role))
+            .with_grants(grants(room, role))
+            .with_ttl(ttl)
+    })
 }
 
 impl Spaces {
@@ -104,10 +128,12 @@ impl Spaces {
     /// Makes sure the LiveKit room of a venue exists, so its settings are
     /// ours rather than the server's defaults.
     pub(crate) async fn open_room(&self, venue: Venue) -> AppResult<()> {
-        let options = RoomOptions::named(&venue.room())
-            .empty_timeout(EMPTY_ROOM_TIMEOUT_SECONDS)
-            .departure_timeout(DEPARTURE_TIMEOUT_SECONDS);
-        self.require_audio()?.create_room(&options).await.map_err(Self::audio_error)?;
+        let options = CreateRoomOptions {
+            empty_timeout: EMPTY_ROOM_TIMEOUT_SECONDS,
+            departure_timeout: DEPARTURE_TIMEOUT_SECONDS,
+            ..Default::default()
+        };
+        self.require_audio()?.create_room(&venue.room(), options).await.map_err(Self::audio_error)?;
         Ok(())
     }
 
@@ -122,7 +148,7 @@ impl Spaces {
         let livekit = self.require_audio()?;
         let room = venue.room();
         let ttl = Duration::from_secs(self.cfg.token_ttl_seconds);
-        let token = livekit.token(&token_options(&room, user_id, name, role, ttl)).map_err(Self::audio_error)?;
+        let token = token(livekit, &room, user_id, name, role, ttl).map_err(Self::audio_error)?;
         Ok(pb::AudioCredentials {
             url: livekit.public_url().map_err(Self::audio_error)?.to_owned(),
             room,
@@ -140,9 +166,12 @@ impl Spaces {
         if !self.audio_enabled() {
             return;
         }
-        let update =
-            ParticipantUpdate { permission: Some(permission(role)), metadata: Some(metadata(role)), name: None };
-        if let Err(e) = self.livekit.update_participant(&venue.room(), &user_id.to_string(), &update).await {
+        let update = UpdateParticipantOptions {
+            permission: Some(permission(role)),
+            metadata: metadata(role),
+            ..Default::default()
+        };
+        if let Err(e) = self.livekit.update_participant(&venue.room(), &user_id.to_string(), update).await {
             tracing::warn!(?venue, %user_id, error = %e, "LiveKit permissions could not be updated; the reconciliation will retry");
         }
     }
@@ -182,7 +211,8 @@ impl Spaces {
             return Ok(0);
         };
         let mut muted = 0;
-        for track in participant.tracks.iter().filter(|track| track.kind == livekit::TrackKind::Audio && !track.muted) {
+        let audio = proto::TrackType::Audio as i32;
+        for track in participant.tracks.iter().filter(|track| track.r#type == audio && !track.muted) {
             if livekit.mute_track(&room, &identity, &track.sid, true).await.map_err(Self::audio_error)?.is_some() {
                 muted += 1;
             }
@@ -196,7 +226,7 @@ pub(crate) const HANGOUT_ROLE: i16 = role::SPEAKER;
 
 #[cfg(test)]
 mod tests {
-    use tokuly_core::livekit::VideoGrant;
+    use tokuly_core::livekit::Claims;
 
     use super::*;
 
@@ -207,11 +237,11 @@ mod tests {
         LiveKit::new("http://127.0.0.1:9", "ws://voice.example", "devkey", SECRET).unwrap()
     }
 
-    fn grant_for(role: i16) -> (tokuly_core::livekit::Claims, Uuid) {
+    fn grant_for(role: i16) -> (Claims, Uuid) {
         let livekit = livekit();
         let user_id = new_id();
         let room = Venue::Space(new_id()).room();
-        let token = livekit.token(&token_options(&room, user_id, "はなこ", role, Duration::from_secs(600))).unwrap();
+        let token = token(&livekit, &room, user_id, "はなこ", role, Duration::from_secs(600)).unwrap();
         let claims = livekit.decode_token(&token).unwrap();
         assert_eq!(claims.video.room, room);
         (claims, user_id)
@@ -225,13 +255,14 @@ mod tests {
         assert_eq!(claims.metadata, r#"{"role":"listener"}"#);
         assert_eq!(
             claims.video,
-            VideoGrant {
+            VideoGrants {
                 room: claims.video.room.clone(),
                 room_join: true,
                 can_publish: Some(false),
                 can_subscribe: Some(true),
                 can_publish_data: Some(false),
                 can_publish_sources: vec!["microphone".into()],
+                can_update_own_metadata: Some(false),
                 hidden: true,
                 ..Default::default()
             }
@@ -247,11 +278,13 @@ mod tests {
             assert_eq!(claims.video.can_subscribe, Some(true), "{name}");
             assert_eq!(claims.video.can_publish_data, Some(false), "nothing uses the data channel: {name}");
             assert_eq!(claims.video.can_publish_sources, ["microphone"], "audio only: {name}");
+            assert_eq!(claims.video.can_update_own_metadata, Some(false), "the role is ours to set: {name}");
             // Moderation goes through this API, never through LiveKit.
             assert!(
                 !claims.video.room_admin
                     && !claims.video.room_create
                     && !claims.video.room_list
+                    && !claims.video.room_record
                     && !claims.video.hidden
             );
             assert!(claims.video.room_join);
@@ -261,8 +294,13 @@ mod tests {
     #[test]
     fn a_role_change_is_the_same_permission_the_token_would_carry() {
         for role in [role::LISTENER, role::SPEAKER, role::COHOST, role::HOST] {
-            let options = token_options("room", new_id(), "", role, Duration::from_secs(60));
-            assert_eq!(permission(role), Permission::of(&options), "role {role}");
+            let (permission, grants) = (permission(role), grants("room", role));
+            assert_eq!(Some(permission.can_publish), grants.can_publish, "role {role}");
+            assert_eq!(Some(permission.can_subscribe), grants.can_subscribe, "role {role}");
+            assert_eq!(Some(permission.can_publish_data), grants.can_publish_data, "role {role}");
+            assert_eq!(Some(permission.can_update_metadata), grants.can_update_own_metadata, "role {role}");
+            assert_eq!(permission.hidden, grants.hidden, "role {role}");
+            assert_eq!(grants.can_publish_sources, ["microphone"], "role {role}");
         }
         assert!(!permission(role::LISTENER).can_publish && !permission(role::LISTENER).can_publish_data);
         assert!(permission(role::LISTENER).can_subscribe);
@@ -272,8 +310,7 @@ mod tests {
     #[test]
     fn tokens_expire_when_asked() {
         let livekit = livekit();
-        let token =
-            livekit.token(&token_options("room", new_id(), "", role::LISTENER, Duration::from_secs(90))).unwrap();
+        let token = token(&livekit, "room", new_id(), "", role::LISTENER, Duration::from_secs(90)).unwrap();
         let claims = livekit.decode_token(&token).unwrap();
         let lifetime = claims.exp - claims.nbf;
         assert!((90..=105).contains(&lifetime), "{lifetime}");

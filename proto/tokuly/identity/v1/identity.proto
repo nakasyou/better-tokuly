@@ -3,8 +3,10 @@ syntax = "proto3";
 // Accounts, authentication, sessions, profiles and per-account settings.
 package tokuly.identity.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── Auth ─────────────────────────────
 
@@ -128,7 +130,17 @@ message ClientInfo {
 
 message SignUpRequest {
   string email = 1;
-  string password = 2;
+  string password = 2 [
+    (buf.validate.field).string = {
+      min_len: 8
+      max_len: 256
+    },
+    (tokuly.common.v1.reason) = "PASSWORD_TOO_SHORT",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.max_len"
+      reason: "PASSWORD_TOO_LONG"
+    }
+  ];
   string handle = 3;
   string display_name = 4;
   // ISO date (YYYY-MM-DD). Used for the minimum-age check.
@@ -137,7 +149,10 @@ message SignUpRequest {
   // Optional invite code; the inviter gets an "intro" and a friend suggestion.
   string invite_code = 7;
   // The user accepted the terms of service and community rules.
-  bool accept_terms = 8;
+  bool accept_terms = 8 [
+    (buf.validate.field).bool.const = true,
+    (tokuly.common.v1.reason) = "TERMS_REQUIRED"
+  ];
   // Keep the account that is signed in on this device (parked) and add the
   // new one beside it, instead of replacing it. TOO_MANY_ACCOUNTS past 5.
   bool add_account = 9;
@@ -279,7 +294,17 @@ message RequestPasswordResetResponse {}
 
 message ResetPasswordRequest {
   string token = 1;
-  string new_password = 2;
+  string new_password = 2 [
+    (buf.validate.field).string = {
+      min_len: 8
+      max_len: 256
+    },
+    (tokuly.common.v1.reason) = "PASSWORD_TOO_SHORT",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.max_len"
+      reason: "PASSWORD_TOO_LONG"
+    }
+  ];
 }
 
 message ResetPasswordResponse {}
@@ -567,7 +592,13 @@ message SetStatusRequest {
   string emoji = 1;
   string text = 2;
   // 0 keeps the status until cleared.
-  int32 expires_in_seconds = 3;
+  int32 expires_in_seconds = 3 [
+    (buf.validate.field).int32 = {
+      gte: 0
+      lte: 2592000
+    },
+    (tokuly.common.v1.reason) = "STATUS_INVALID"
+  ];
 }
 
 message SetStatusResponse {
@@ -594,11 +625,29 @@ message PrivacySettings {
   reserved "discoverable";
 
   // Who may send friend requests.
-  Audience friend_requests_from = 1;
+  Audience friend_requests_from = 1 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Who may see the friend list.
-  Audience friend_list_visible_to = 2;
+  Audience friend_list_visible_to = 2 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Who may see the scratch map (footprints) in full; others get percentages only.
-  Audience footprints_visible_to = 3;
+  Audience footprints_visible_to = 3 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Appear in nearby discovery (within ~50 m) while the add-friend screen is open.
   bool nearby_discoverable = 5;
   // Share battery level / charging state with friends.
@@ -612,21 +661,59 @@ message PrivacySettings {
   // Share what is playing (connected music service).
   bool share_now_playing = 10;
   // Days of raw location history to keep (0 = keep forever, minimum 1).
-  int32 location_history_days = 11;
+  int32 location_history_days = 11 [
+    (buf.validate.field).int32 = {
+      gte: 0
+      lte: 3650
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Record footprints (scratch map) and visits.
   bool record_history = 12;
   // Tell people when I look at their location / profile.
   bool share_views = 13;
   // Who may message me directly.
-  Audience direct_messages_from = 14;
+  Audience direct_messages_from = 14 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Who may call me.
-  Audience calls_from = 15;
+  Audience calls_from = 15 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Notes default visibility: public, followers, friends or private.
-  tokuly.common.v1.Visibility default_note_visibility = 16;
+  tokuly.common.v1.Visibility default_note_visibility = 16 [
+    (buf.validate.field).enum = {
+      in: [
+        1,
+        6,
+        4,
+        5
+      ]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Who sees my birthday (on the profile, in friends' calendars, birthday
   // reminders): AUDIENCE_EVERYONE, AUDIENCE_FRIENDS or AUDIENCE_NOBODY
   // (the default). The zodiac sign follows its own field visibility.
-  Audience birthday_visible_to = 17;
+  Audience birthday_visible_to = 17 [
+    (buf.validate.field).enum = {
+      in: [
+        0,
+        1,
+        3,
+        4
+      ]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Show the year as well as the month and day. Not with AUDIENCE_EVERYONE
   // for an account under 18 (BIRTHDAY_YEAR_RESTRICTED): the year gives the
   // age away.
@@ -635,36 +722,163 @@ message PrivacySettings {
   // know": AUDIENCE_EVERYONE (all of them), AUDIENCE_FRIENDS_OF_FRIENDS
   // (only as a friend of a friend among "people you may know"; never
   // through search or an address book) or AUDIENCE_NOBODY.
-  Audience discoverable_to = 19;
+  Audience discoverable_to = 19 [
+    (buf.validate.field).enum = {
+      in: [
+        0,
+        1,
+        2,
+        4
+      ]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
 }
 
 message AppearanceSettings {
   // "system" | "light" | "dark".
-  string theme = 1;
+  string theme = 1 [
+    (buf.validate.field).string = {
+      in: [
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Map style ID, e.g. "tokuly", "light", "dark", "mono", "satellite".
-  string map_style = 2;
+  string map_style = 2 [
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,32}$",
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Accent color as #rrggbb.
-  string accent_color = 3;
+  string accent_color = 3 [
+    (buf.validate.field).string.pattern = "^#[0-9A-Fa-f]{6}$",
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // ドパガキ度: 0 (calm, reduced motion) .. 5 (maximum sparkle).
-  int32 dopamine_level = 4;
+  int32 dopamine_level = 4 [
+    (buf.validate.field).int32 = {
+      gte: 0
+      lte: 5
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Play interface sounds.
   bool sounds = 5;
   // Vibrate on interactions.
   bool haptics = 6;
   // "km" | "mi".
-  string distance_unit = 7;
+  string distance_unit = 7 [
+    (buf.validate.field).string = {
+      in: [
+        "km",
+        "mi"
+      ]
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
   // Autoplay videos in feeds.
   bool autoplay = 8;
   // Colours of the theme editor, over the app's own and accent_color. Empty:
   // the app's colours.
   ThemeColors custom_colors = 9;
+  // The web deck (`/deck`, wide screens): the same on every computer the
+  // account signs in on. Unset: never set up (a client may offer its own).
+  DeckLayout deck = 10;
+}
+
+// Columns side by side, like Misskey's deck or TweetDeck. What a column shows
+// is the client's business: the server keeps the layout as it is given.
+message DeckLayout {
+  // A column's ID names it once. Checked only within the column limit
+  // (`max_items` refuses more): the check compares every pair, and a
+  // request may hold a million empty columns.
+  option (buf.validate.message).cel = {
+    id: "DECK_LAYOUT_INVALID"
+    message: "column IDs must be unique"
+    expression: "this.columns.size() > 12 || this.columns.all(c, this.columns.filter(d, d.id == c.id).size() == 1)"
+  };
+
+  // Off until the person turns it on; the columns stay while it is off.
+  bool enabled = 1;
+  // Left to right, at most 12.
+  repeated DeckColumn columns = 2 [
+    (buf.validate.field).repeated.max_items = 12,
+    (tokuly.common.v1.reason) = "DECK_LAYOUT_INVALID"
+  ];
+}
+
+message DeckColumn {
+  // Chosen by the client, unique within the layout.
+  string id = 1 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    },
+    (tokuly.common.v1.reason) = "DECK_LAYOUT_INVALID"
+  ];
+  // What it shows, as the client names it ("notes-home", "chat-conversation").
+  string kind = 2 [
+    (buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{0,63}$",
+    (tokuly.common.v1.reason) = "DECK_LAYOUT_INVALID"
+  ];
+  // What it shows within its kind (a list's ID, a hashtag).
+  map<string, string> params = 3 [
+    (buf.validate.field).map = {
+      max_pairs: 8
+      keys: {
+        string: {pattern: "^[A-Za-z][A-Za-z0-9_]{0,31}$"}
+      }
+      values: {
+        string: {max_len: 256}
+      }
+    },
+    (tokuly.common.v1.reason) = "DECK_LAYOUT_INVALID"
+  ];
+  // The name of what it shows as last seen; empty: the kind's name.
+  string title = 4 [
+    (buf.validate.field).string.max_len = 100,
+    (tokuly.common.v1.reason) = "DECK_LAYOUT_INVALID"
+  ];
+  // In CSS pixels.
+  int32 width = 5 [
+    (buf.validate.field).int32 = {
+      gte: 280
+      lte: 640
+    },
+    (tokuly.common.v1.reason) = "DECK_LAYOUT_INVALID"
+  ];
 }
 
 // Design tokens recoloured, per theme: a token name ("bg", "ink-soft", ...)
 // to #rrggbb, at most 64 per theme. A client ignores names it does not know.
 message ThemeColors {
-  map<string, string> light = 1;
-  map<string, string> dark = 2;
+  map<string, string> light = 1 [
+    (buf.validate.field).map = {
+      max_pairs: 64
+      keys: {
+        string: {pattern: "^[a-z0-9-]{1,32}$"}
+      }
+      values: {
+        string: {pattern: "^#[0-9A-Fa-f]{6}$"}
+      }
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
+  map<string, string> dark = 2 [
+    (buf.validate.field).map = {
+      max_pairs: 64
+      keys: {
+        string: {pattern: "^[a-z0-9-]{1,32}$"}
+      }
+      values: {
+        string: {pattern: "^#[0-9A-Fa-f]{6}$"}
+      }
+    },
+    (tokuly.common.v1.reason) = "SETTINGS_INVALID"
+  ];
 }
 
 message Settings {
@@ -704,7 +918,17 @@ message SetBirthdateResponse {
 message ChangePasswordRequest {
   // Empty when the account has no password yet (passkey-only).
   string current_password = 1;
-  string new_password = 2;
+  string new_password = 2 [
+    (buf.validate.field).string = {
+      min_len: 8
+      max_len: 256
+    },
+    (tokuly.common.v1.reason) = "PASSWORD_TOO_SHORT",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.max_len"
+      reason: "PASSWORD_TOO_LONG"
+    }
+  ];
 }
 
 message ChangePasswordResponse {}
@@ -894,7 +1118,10 @@ message UpdateProfileExtrasRequest {
 
 // Up to 10 推し, in display order.
 message OshiList {
-  repeated OshiInput items = 1;
+  repeated OshiInput items = 1 [
+    (buf.validate.field).repeated.max_items = 10,
+    (tokuly.common.v1.reason) = "TOO_MANY_OSHI"
+  ];
 }
 
 message OshiInput {
@@ -912,12 +1139,18 @@ message OshiInput {
 
 // Up to 30 favourite things.
 message ProfileTagList {
-  repeated ProfileTag items = 1;
+  repeated ProfileTag items = 1 [
+    (buf.validate.field).repeated.max_items = 30,
+    (tokuly.common.v1.reason) = "TOO_MANY_TAGS"
+  ];
 }
 
 // Up to 8 links, in display order. A link keeps its verification while its URL stays.
 message ProfileLinkList {
-  repeated ProfileLinkInput items = 1;
+  repeated ProfileLinkInput items = 1 [
+    (buf.validate.field).repeated.max_items = 8,
+    (tokuly.common.v1.reason) = "TOO_MANY_LINKS"
+  ];
 }
 
 message ProfileLinkInput {
@@ -929,7 +1162,10 @@ message ProfileLinkInput {
 
 // Up to 30 cards of the プロフ帳, in display order.
 message ProfileQaCardList {
-  repeated ProfileQaCardInput items = 1;
+  repeated ProfileQaCardInput items = 1 [
+    (buf.validate.field).repeated.max_items = 30,
+    (tokuly.common.v1.reason) = "TOO_MANY_CARDS"
+  ];
 }
 
 message ProfileQaCardInput {
@@ -1150,7 +1386,10 @@ message ProfileLink {
 message ProfileTheme {
   // #rrggbb; empty uses the app's accent.
   string color = 1;
-  ProfileThemeStyle style = 2;
+  ProfileThemeStyle style = 2 [
+    (buf.validate.field).enum.defined_only = true,
+    (tokuly.common.v1.reason) = "THEME_INVALID"
+  ];
 }
 
 enum ProfileThemeStyle {
@@ -1268,7 +1507,19 @@ message GetProfileResponse {
 }
 
 message BatchGetUsersRequest {
-  repeated string user_ids = 1;
+  repeated string user_ids = 1 [
+    (buf.validate.field).repeated = {
+      max_items: 200
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_IDS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message BatchGetUsersResponse {

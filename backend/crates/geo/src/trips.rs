@@ -42,7 +42,6 @@ const CANCELLED: i16 = TripStatus::TRIP_STATUS_CANCELLED as i16;
 /// Arrival radius around a bare point, and around a friend.
 const POINT_RADIUS_M: f64 = 60.0;
 const FRIEND_RADIUS_M: f64 = 50.0;
-const MAX_SHAREES: usize = 100;
 /// Trip progress is stored and pushed at most this often...
 const PROGRESS_EVERY_MS: i64 = 20_000;
 /// ...unless the ETA moved by at least this much.
@@ -425,6 +424,7 @@ impl Geo {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl TripService for Geo {
     async fn start_trip(
         &self,
@@ -436,7 +436,6 @@ impl TripService for Geo {
             let req = request.to_owned_message();
             let ja = self.speaks_japanese(user_id).await?;
             let mode = routing::travel_mode(req.mode);
-            ensure!(req.share_with_user_ids.len() <= MAX_SHAREES, invalid, "TOO_MANY_USERS", "a trip is shared with at most {MAX_SHAREES} friends");
             let mut sharees = parse_ids(&req.share_with_user_ids)?;
             sharees.sort();
             sharees.dedup();

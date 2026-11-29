@@ -658,7 +658,8 @@ async fn a_device_code_dies_when_its_application_gives_the_device_flow_up() {
                 ],
             )
             .await;
-        assert_eq!((poll.status, poll.error().as_str()), (400, "expired_token"));
+        // The client no longer has the grant (RFC 8628 section 3.5: `unauthorized_client`).
+        assert_eq!((poll.status, poll.error().as_str()), (400, "unauthorized_client"));
     }
     let late =
         ApproveDeviceRequest { user_code: waiting["user_code"].as_str().unwrap().to_owned(), ..Default::default() };
@@ -670,7 +671,11 @@ async fn a_device_code_dies_when_its_application_gives_the_device_flow_up() {
             .reason,
         "DEVICE_CODE_INVALID"
     );
-    let none: i64 = sqlx::query_scalar("SELECT count(*) FROM dev_oauth_tokens o JOIN dev_authorizations a ON a.id = o.authorization_id WHERE a.user_id = $1").bind(user.id).fetch_one(&ctx.app.core.db).await.unwrap();
+    let none: i64 = sqlx::query_scalar("SELECT count(*) FROM dev_oauth_access_tokens WHERE subject = $1")
+        .bind(user.id.to_string())
+        .fetch_one(&ctx.app.core.db)
+        .await
+        .unwrap();
     assert_eq!(none, 0);
 }
 

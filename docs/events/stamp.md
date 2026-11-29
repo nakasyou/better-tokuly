@@ -76,6 +76,17 @@ the picture of one of the pack's stamps and is recomputed whenever those
 change, so the stamp's hold covers it and there is no cover holder. The
 built-in official art is stored by the stamp domain itself and has no asset.
 
+**dotLottie stamps** are checked by media when they are uploaded
+(`media/src/dot_lottie.rs`). Every image must be a PNG, JPEG, WebP or GIF of
+the archive, or a `data:` URL, within size limits. Fonts may only be the
+archive's own (a relative path) or the player's; stylesheet or script fonts,
+absolute paths and addresses elsewhere are refused, so neither images nor fonts
+make a viewer's player fetch from elsewhere. Lottie **expressions** are
+JavaScript: the web player (`@lottiefiles/dotlottie-web`) runs them inside its
+WebAssembly engine, under a CSP without `unsafe-eval` (`'wasm-unsafe-eval'`
+only). A different player (lottie-web, a native one) needs a review of that
+first.
+
 ## Realtime pushes
 
 None. There is no stamp event message, and nothing in the

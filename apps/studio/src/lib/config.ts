@@ -49,6 +49,18 @@ export function switchServer(origin: string): boolean {
 
 export const API_URL = `${SERVER_URL}/api`;
 
+/**
+ * Whether `url` is a page of the chosen server. What the server hands out (an overlay's URL) is
+ * always on its own origin; anything else is not shown inside the app.
+ */
+export function onServer(url: string): boolean {
+  try {
+    return new URL(url).origin === new URL(SERVER_URL).origin;
+  } catch {
+    return false;
+  }
+}
+
 /** The web app: where the studio sends people for what it does not do (making a channel). */
 export const WEB_URL = SERVER_URL;
 

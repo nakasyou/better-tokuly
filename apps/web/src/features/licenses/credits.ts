@@ -289,6 +289,7 @@ export const CREDIT_GROUPS: { id: "data" | "fonts" | "icons" | "libraries"; cred
         library("unified", "unified", "https://unifiedjs.com/", "MIT"),
         library("Valibot", "valibot", "https://valibot.dev/", "MIT"),
         library("use-debounce", "use-debounce", "https://github.com/xnimorz/use-debounce", "MIT"),
+        library("WanaKana", "wanakana", "https://wanakana.com/", "MIT"),
         library("Workbox", "workbox-window", "https://developer.chrome.com/docs/workbox", "MIT"),
         library(
           "Yet Another React Lightbox",

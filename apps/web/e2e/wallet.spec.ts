@@ -397,7 +397,7 @@ test.describe("earnings", () => {
 
     // Where to send the money is required.
     await form.getByRole("button", { name: "申請する" }).click();
-    await expect(form.getByText("受け取り先を入力してね")).toBeVisible();
+    await expect(form.getByText("受け取り先を500文字以内で入力してね")).toBeVisible();
     await form.getByLabel("受け取り先").fill("みずほ銀行 渋谷支店 普通 1234567 トクリー タロウ");
     await form.getByRole("button", { name: "申請する" }).click();
     await expect(page.getByText("出金を申請しました！")).toBeVisible();

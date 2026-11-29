@@ -541,10 +541,9 @@ pub fn validate_email(input: &str) -> AppResult<String> {
     Ok(email)
 }
 
+/// A password nobody guesses first. Its length is the request's rule
+/// (`identity.proto`).
 pub fn validate_password(password: &str) -> AppResult<()> {
-    let len = password.chars().count();
-    ensure!(len >= 8, invalid, "PASSWORD_TOO_SHORT", "password must be at least 8 characters");
-    ensure!(len <= 256, invalid, "PASSWORD_TOO_LONG", "password must be at most 256 characters");
     const WEAK: &[&str] =
         &["password", "12345678", "123456789", "qwertyui", "11111111", "00000000", "password1", "iloveyou"];
     ensure!(
@@ -647,8 +646,7 @@ mod tests {
     }
 
     #[test]
-    fn passwords_need_length_and_some_originality() {
-        assert!(validate_password("short").is_err());
+    fn passwords_need_some_originality() {
         assert!(validate_password("Password").is_err());
         assert!(validate_password("correct horse battery").is_ok());
     }

@@ -60,9 +60,19 @@ comparisons, patterns and fixed sets. About 350 move to the proto.
 - **Enforced on entry.** `#[protovalidate_buffa::connect_impl]` on a service impl validates the request
   view before the handler runs, without an owned copy. A `tokuly-proto` test fails when a service of a
   package with rules lacks it.
+- **The caller first.** Every RPC's row in `tokuly_core::api_access` says whether only a signed-in caller
+  may call it (`SignedIn`) or anyone (`Anyone`). `RequestChecks` answers a caller of a `SignedIn` RPC
+  without an account with `SIGN_IN_REQUIRED`, and one with a token that is no longer valid with that
+  token's reason, before any rule is checked. The handlers check the caller again themselves.
+- **Rules stay cheap.** protovalidate checks every rule of a request, not only until the first one fails,
+  so a `max_items` does not stop a CEL rule from walking all of an overlong list. Every comprehension
+  over a list or map field sits under a guard on that same field that CEL stops at
+  (`this.columns.size() > 12 || this.columns.all(…)`), no larger than the field's `max_items`;
+  uniqueness is `repeated.unique` (linear). `tokuly-proto`'s `cel_bounds` test parses every rule with
+  the `cel` crate and fails on any other walk.
 - **Reasons.** Every annotated field names its reason in `(tokuly.common.v1.reason)`; a rule with a reason
   of its own adds a `rule_reasons` entry (`{rule: "repeated.max_items", reason: "TOO_MANY_IDS"}`), and a
-  CEL rule's `id` is its reason (`QUIET_HOURS_INVALID`). `tokuly_core::validation::ValidationReasons`, an
+  CEL rule's `id` is its reason (`QUIET_HOURS_INVALID`). `tokuly_core::validation::RequestChecks`, an
   interceptor on the Connect service, turns the library's `INVALID_ARGUMENT` into our error: the first
   violation's reason in `x-tokuly-error`, its field and rule in the message, the
   `buf.validate.Violations` detail kept. A `tokuly-proto` test fails on an annotated field without a

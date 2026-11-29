@@ -6,8 +6,10 @@ syntax = "proto3";
 // circles (close friends and custom lists) for what people share.
 package tokuly.social.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/identity/v1/identity.proto";
 
 // ───────────────────────────── Friends ─────────────────────────────
@@ -316,7 +318,19 @@ message MatchContactsRequest {
   // SHA-256 (hex) of normalized E.164 phone numbers or lowercased emails.
   // Accounts are matched by verified email; phone hashes are accepted so
   // clients can send the whole address book, but never match.
-  repeated string contact_hashes = 1;
+  repeated string contact_hashes = 1 [
+    (buf.validate.field).repeated = {
+      max_items: 2000
+      items: {
+        string: {pattern: "^\\s*[0-9A-Fa-f]{64}\\s*$"}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_CONTACTS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.pattern"
+      reason: "INVALID_CONTACT_HASH"
+    }
+  ];
 }
 
 message MatchContactsResponse {
@@ -512,7 +526,13 @@ message BuzzResponse {}
 message KnockRequest {
   string user_id = 1;
   // Number of knocks in this burst (1-20).
-  int32 count = 2;
+  int32 count = 2 [
+    (buf.validate.field).int32 = {
+      gte: 1
+      lte: 20
+    },
+    (tokuly.common.v1.reason) = "INVALID_KNOCK_COUNT"
+  ];
 }
 
 message KnockResponse {}
@@ -541,7 +561,13 @@ message SendMapReactionRequest {
   // For STAMP.
   string stamp_id = 5;
   // 1 (tap) .. 5 (long press): scales the animation.
-  int32 intensity = 6;
+  int32 intensity = 6 [
+    (buf.validate.field).int32 = {
+      gte: 0
+      lte: 5
+    },
+    (tokuly.common.v1.reason) = "INVALID_INTENSITY"
+  ];
 }
 
 message SendMapReactionResponse {
@@ -566,7 +592,19 @@ message ListPendingMapReactionsResponse {
 }
 
 message AckMapReactionsRequest {
-  repeated string reaction_ids = 1;
+  repeated string reaction_ids = 1 [
+    (buf.validate.field).repeated = {
+      max_items: 500
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_IDS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message AckMapReactionsResponse {}
@@ -1045,7 +1083,19 @@ message ReorderCirclesResponse {
 
 message AddCircleMembersRequest {
   string circle_id = 1;
-  repeated string user_ids = 2;
+  repeated string user_ids = 2 [
+    (buf.validate.field).repeated = {
+      max_items: 100
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_IDS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message AddCircleMembersResponse {
@@ -1054,7 +1104,19 @@ message AddCircleMembersResponse {
 
 message RemoveCircleMembersRequest {
   string circle_id = 1;
-  repeated string user_ids = 2;
+  repeated string user_ids = 2 [
+    (buf.validate.field).repeated = {
+      max_items: 100
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_IDS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message RemoveCircleMembersResponse {

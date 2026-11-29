@@ -515,6 +515,64 @@ async fn settings_default_then_persist() {
 }
 
 #[tokio::test]
+async fn the_deck_layout_is_kept_with_the_account_within_its_rules() {
+    let app = app().await;
+    let user = app.user("deck").await;
+    let column = |id: &str, width: i32| DeckColumn {
+        id: id.into(),
+        kind: "chat-conversation".into(),
+        params: [("conversationId".to_owned(), "01a2-c1".to_owned())].into_iter().collect(),
+        title: "あおい".into(),
+        width,
+        ..Default::default()
+    };
+    let current: GetSettingsResponse = app
+        .call("tokuly.identity.v1.AccountService/GetSettings", Some(&user), &GetSettingsRequest::default())
+        .await
+        .unwrap();
+    let defaults = current.settings.into_option().unwrap().appearance.into_option().unwrap();
+    assert!(defaults.deck.is_unset(), "no deck until one is saved");
+    let save = async |deck: DeckLayout| {
+        let appearance = AppearanceSettings { deck: deck.into(), ..defaults.clone() };
+        app.call::<_, UpdateSettingsResponse>(
+            "tokuly.identity.v1.AccountService/UpdateSettings",
+            Some(&user),
+            &UpdateSettingsRequest { appearance: appearance.into(), ..Default::default() },
+        )
+        .await
+    };
+
+    let deck = DeckLayout { enabled: true, columns: vec![column("a", 360), column("b", 640)], ..Default::default() };
+    save(deck.clone()).await.unwrap();
+    let read: GetSettingsResponse = app
+        .call("tokuly.identity.v1.AccountService/GetSettings", Some(&user), &GetSettingsRequest::default())
+        .await
+        .unwrap();
+    let appearance = read.settings.into_option().unwrap().appearance.into_option().unwrap();
+    assert_eq!(appearance.deck.as_option(), Some(&deck));
+
+    // Refused as a whole, with the deck's reason: a column too narrow, two columns of one ID, too many.
+    for bad in [
+        DeckLayout { columns: vec![column("a", 100)], ..Default::default() },
+        DeckLayout { columns: vec![column("a", 360), column("a", 360)], ..Default::default() },
+        DeckLayout { columns: (0..13).map(|i| column(&i.to_string(), 360)).collect(), ..Default::default() },
+    ] {
+        assert_eq!(save(bad).await.unwrap_err().reason, "DECK_LAYOUT_INVALID");
+    }
+}
+
+/// A request may hold as many columns as fit in 4 MiB; the uniqueness check
+/// compares every pair, so it must not run past the column limit.
+#[test]
+fn an_oversized_deck_is_refused_without_comparing_every_pair() {
+    use protovalidate_buffa::Validate as _;
+    let deck = DeckLayout { columns: vec![DeckColumn::default(); 100_000], ..Default::default() };
+    let started = std::time::Instant::now();
+    assert!(deck.validate().is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
+#[tokio::test]
 async fn status_can_be_set_and_cleared() {
     let app = app().await;
     let user = app.user("st").await;

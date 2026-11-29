@@ -32,7 +32,6 @@ use crate::{
 const MAX_SAVED: i64 = 500;
 const MAX_QUERY_CHARS: usize = 100;
 const MAX_MESSAGE_CHARS: usize = 200;
-const MAX_TAGGED: usize = 20;
 /// Friends told about a check-in at most (besides the tagged ones).
 const MAX_CHECK_IN_AUDIENCE: usize = 200;
 /// A check-in this close to the ongoing stay belongs to it.
@@ -213,6 +212,7 @@ impl Geo {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl PlaceService for Geo {
     async fn list_my_places(
         &self,
@@ -245,7 +245,7 @@ impl PlaceService for Geo {
             let emoji = places::clean_emoji(&req.emoji)?;
             let label = places::clean_label(req.label)?;
             let center = places::clean_point(req.center.as_option())?;
-            let radius = places::clean_radius(req.radius_meters)?;
+            let radius = places::radius_or_default(req.radius_meters);
             let visibility = places::clean_visibility(req.visibility, label)?;
             let category = places::clean_category(&req.category)?;
             let photo = self.place_photo(owner, &req.photo_asset_id).await?;
@@ -319,7 +319,7 @@ impl PlaceService for Geo {
                 (place.lat, place.lng) = places::clean_point(Some(center))?;
             }
             if let Some(radius) = req.radius_meters {
-                place.radius_m = places::clean_radius(radius)?;
+                place.radius_m = places::radius_or_default(radius);
             }
             if let Some(category) = &req.category {
                 place.category = places::clean_category(category)?;
@@ -716,7 +716,6 @@ impl PlaceService for Geo {
             let req = request.to_owned_message();
             let message = req.message.trim().to_owned();
             ensure!(message.chars().count() <= MAX_MESSAGE_CHARS, invalid, "MESSAGE_TOO_LONG", "a check-in message has at most {MAX_MESSAGE_CHARS} characters");
-            ensure!(req.with_user_ids.len() <= MAX_TAGGED, invalid, "TOO_MANY_USERS", "at most {MAX_TAGGED} friends per check-in");
             let mut tagged = parse_ids(&req.with_user_ids)?;
             tagged.sort();
             tagged.dedup();

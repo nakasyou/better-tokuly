@@ -3,16 +3,20 @@ import { useMe, useSessionStore } from "#/stores/session";
 import { type DeckLayout, EMPTY_LAYOUT, parseLayout } from "./layout";
 
 /**
- * The deck layout of each account, kept in this browser under
- * `tokuly.deck.<user id>`: the account's settings have no field for it. Like
- * every account entry it goes when the session ends (`#/seams/sign-out`);
- * switching accounts keeps each one's deck. Tabs of the same browser follow
- * each other's changes.
+ * The deck layout of each account, as this browser has it, under
+ * `tokuly.deck.<user id>`: the deck is there at once when the app opens,
+ * before the account's settings arrive. The account keeps the layout too
+ * (`appearance.deck`, the same on every computer): `./background.tsx` takes
+ * it over from there and saves the changes made here. Like every account
+ * entry the copy goes when the session ends (`#/seams/sign-out`); switching
+ * accounts keeps each one's deck. Tabs of the same browser follow each
+ * other's changes.
  */
 const KEY_PREFIX = "tokuly.deck.";
 
 const layouts = new Map<string, DeckLayout>();
 const listeners = new Set<() => void>();
+const changeListeners = new Set<(userId: string, layout: DeckLayout) => void>();
 
 const notify = () => {
   for (const listener of listeners) listener();
@@ -52,18 +56,45 @@ function onStorage(event: StorageEvent): void {
   notify();
 }
 
+function keep(userId: string, layout: DeckLayout): void {
+  layouts.set(userId, layout);
+  try {
+    window.localStorage.setItem(KEY_PREFIX + userId, JSON.stringify(layout));
+  } catch {
+    // Storage that is full or blocked: the deck lasts until the page is closed.
+  }
+  notify();
+}
+
 /** Applies `change` to the account's layout and keeps the result. */
 export function changeDeck(userId: string, change: (layout: DeckLayout) => DeckLayout): void {
   const current = layoutOf(userId);
   const next = change(current);
   if (next === current) return;
-  layouts.set(userId, next);
+  keep(userId, next);
+  for (const listener of changeListeners) listener(userId, next);
+}
+
+/** Calls `listener` with every change made in this tab (not those taken over with `adoptDeck`). */
+export function onDeckChanged(listener: (userId: string, layout: DeckLayout) => void): () => void {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
+
+/** Takes over the layout the account has (made on another computer). */
+export function adoptDeck(userId: string, layout: DeckLayout): void {
+  if (JSON.stringify(layout) === JSON.stringify(layoutOf(userId))) return;
+  keep(userId, layout);
+}
+
+/** The account's layout as this browser holds it: `undefined` if it never had one here. */
+export function storedDeck(userId: string): DeckLayout | undefined {
   try {
-    window.localStorage.setItem(KEY_PREFIX + userId, JSON.stringify(next));
+    if (window.localStorage.getItem(KEY_PREFIX + userId) === null) return undefined;
   } catch {
-    // Storage that is full or blocked: the deck lasts until the page is closed.
+    return undefined;
   }
-  notify();
+  return layoutOf(userId);
 }
 
 /** Forgets every layout held in memory (the account signed out; storage goes by itself). */

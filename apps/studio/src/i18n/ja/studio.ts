@@ -46,6 +46,8 @@ export default {
     urlHidden: "（伏せています。表示を押すと見えます）",
     previewLead:
       "保存すると、OBS に映るのと同じ表示がここに出ます。テストアラートもここで確かめられます。",
+    previewElsewhere:
+      "このウィジェットの URL は、選んだサーバーとは別の場所を指しています。安全のため、ここには映しません！",
   },
   account: {
     signOut: "ログアウト",

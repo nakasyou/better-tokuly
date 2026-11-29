@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { chat, type common, create } from "@tokuly/api";
+import { miniAppMessage } from "@tokuly/core/miniapps";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { ImagePlus, SendHorizontal, Smile, Sticker, X } from "lucide-react-native";
@@ -9,7 +10,9 @@ import { Alert, Pressable, Text, TextInput, View } from "react-native";
 import { ActionSheet } from "#/components/action-sheet";
 import { EmojiPicker } from "#/features/emoji/picker";
 import { fromPicker } from "#/features/media/pick";
+import { MiniAppPicker } from "#/features/miniapps/store-picker";
 import { StampPicker } from "#/features/stamps/picker";
+import { WEB_URL } from "#/lib/config";
 import { errorMessage } from "#/lib/errors";
 import { realtime } from "#/lib/realtime";
 import { useTheme } from "#/lib/theme";
@@ -34,7 +37,8 @@ function photoOf(asset: ImagePicker.ImagePickerAsset): OutgoingPhoto {
 
 /**
  * Writing in a conversation: text with custom emoji, photos from the library or the camera
- * (sent through the media upload flow), a stamp, a reply to a message, or editing
+ * (sent through the media upload flow), a stamp, a mini app from the store (its card), a reply
+ * to a message, or editing
  * one of the viewer's own messages. Others see "typing" while it goes on.
  */
 export function Composer({
@@ -66,6 +70,7 @@ export function Composer({
   const [photos, setPhotos] = useState<OutgoingPhoto[]>([]);
   const [picking, setPicking] = useState(false);
   const [stamps, setStamps] = useState(false);
+  const [miniApps, setMiniApps] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const caret = useRef(0);
   const typedAt = useRef(0);
@@ -295,7 +300,20 @@ export function Composer({
         actions={[
           { key: "library", label: tm("chat.photoLibrary"), onPress: () => void pick("library") },
           { key: "camera", label: tm("chat.camera"), onPress: () => void pick("camera") },
+          { key: "miniApp", label: t("composer.miniApp"), onPress: () => setMiniApps(true) },
         ]}
+      />
+      <MiniAppPicker
+        visible={miniApps}
+        onClose={() => setMiniApps(false)}
+        onPick={(miniApp) => {
+          setMiniApps(false);
+          send(queryClient, conversationId, {
+            text: miniAppMessage(miniApp.appId, WEB_URL),
+            replyTo: replyTo ?? undefined,
+          });
+          onDone();
+        }}
       />
     </View>
   );

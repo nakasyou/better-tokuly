@@ -209,3 +209,13 @@ async fn clear_empties_the_inbox_by_category_or_read_state() {
         "CATEGORY_UNKNOWN"
     );
 }
+
+/// The caller comes before the request's rules (`api_access`): a caller
+/// without an account learns to sign in, not what is wrong with the body.
+#[tokio::test]
+async fn a_caller_without_an_account_is_told_to_sign_in_before_the_rules() {
+    let ctx = start().await;
+    let err =
+        ctx.app.call::<_, MarkReadResponse>(INBOX_MARK_READ, None, &MarkReadRequest::default()).await.unwrap_err();
+    assert_eq!((err.code.as_str(), err.reason.as_str()), ("unauthenticated", "SIGN_IN_REQUIRED"));
+}

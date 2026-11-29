@@ -638,6 +638,7 @@ export default {
   },
 
   errors: {
+    INVALID_CREDENTIALS: "That is not your current password",
     BIO_TOO_LONG: "Keep your bio to 300 characters",
     SCHOOL_NAME_INVALID: "Keep the school name to 60 characters",
     SETTINGS_INVALID: "That setting could not be saved",

@@ -21,8 +21,6 @@ const MAX_SUGGESTIONS: usize = 50;
 const CANDIDATES_PER_SOURCE: i64 = 100;
 /// Mutual friends shown with one suggestion.
 pub(crate) const MUTUAL_PREVIEW: usize = 3;
-/// Most address-book hashes accepted per `MatchContacts` call.
-const MAX_CONTACT_HASHES: usize = 2000;
 /// Most distinct hashes one user may have looked up per day. An address
 /// book is a few hundred to a few thousand entries and does not change much
 /// from one sync to the next; tens of thousands of new ones a day is a list
@@ -114,16 +112,10 @@ async fn ensure_contact_budget(core: &Core, user_id: Uuid, hashes: &[String]) ->
     Ok(())
 }
 
-/// Checks and normalizes one address-book hash: 64 hex digits (SHA-256).
-fn normalize_contact_hash(hash: &str) -> AppResult<String> {
-    let hash = hash.trim();
-    ensure!(
-        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
-        invalid,
-        "INVALID_CONTACT_HASH",
-        "contact hashes are SHA-256 digests in hex"
-    );
-    Ok(hash.to_ascii_lowercase())
+/// One address-book hash as stored: 64 hex digits (SHA-256, the request's
+/// rule), lowercase.
+fn normalize_contact_hash(hash: &str) -> String {
+    hash.trim().to_ascii_lowercase()
 }
 
 /// How far a candidate lets themselves be found (privacy `discoverable_to`,
@@ -341,13 +333,7 @@ impl Social {
     /// hashes themselves are not kept; matches become `CONTACT` suggestions.
     pub(crate) async fn match_contacts(&self, user_id: Uuid, hashes: &[&str]) -> AppResult<Vec<ContactMatch>> {
         let core = &self.core;
-        ensure!(
-            hashes.len() <= MAX_CONTACT_HASHES,
-            invalid,
-            "TOO_MANY_CONTACTS",
-            "at most {MAX_CONTACT_HASHES} contacts per request"
-        );
-        let mut wanted = hashes.iter().map(|hash| normalize_contact_hash(hash)).collect::<AppResult<Vec<String>>>()?;
+        let mut wanted: Vec<String> = hashes.iter().map(|hash| normalize_contact_hash(hash)).collect();
         wanted.sort_unstable();
         wanted.dedup();
         if wanted.is_empty() {
@@ -401,12 +387,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn contact_hashes_must_be_sha256_hex() {
+    fn contact_hashes_are_stored_lowercase() {
         let hash = "A".repeat(64);
-        assert_eq!(normalize_contact_hash(&format!(" {hash} ")).unwrap(), "a".repeat(64));
-        for bad in ["", "abc", &"g".repeat(64), &"a".repeat(63), &"a".repeat(65)] {
-            assert_eq!(normalize_contact_hash(bad).unwrap_err().reason, "INVALID_CONTACT_HASH");
-        }
+        assert_eq!(normalize_contact_hash(&format!(" {hash} ")), "a".repeat(64));
     }
 
     #[test]

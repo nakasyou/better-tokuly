@@ -12,7 +12,7 @@
 use tokuly_core::prelude::*;
 use tokuly_proto::{
     common::Visibility,
-    identity::{AppearanceSettings, Audience, PrivacySettings, Settings, ThemeColors},
+    identity::{AppearanceSettings, Audience, PrivacySettings, Settings},
 };
 
 pub fn default_privacy() -> PrivacySettings {
@@ -177,135 +177,6 @@ pub fn settings_from_json(privacy: &serde_json::Value, appearance: &serde_json::
     }
 }
 
-fn check_audience(value: &buffa::EnumValue<Audience>, field: &str) -> AppResult<()> {
-    ensure!(
-        value.as_known().is_some_and(|a| a != Audience::AUDIENCE_UNSPECIFIED),
-        invalid,
-        "SETTINGS_INVALID",
-        "{field} must be a valid audience"
-    );
-    Ok(())
-}
-
-pub fn validate_privacy(p: &PrivacySettings) -> AppResult<()> {
-    check_audience(&p.friend_requests_from, "friend_requests_from")?;
-    ensure!(
-        matches!(
-            p.discoverable_to.as_known(),
-            Some(
-                Audience::AUDIENCE_UNSPECIFIED
-                    | Audience::AUDIENCE_EVERYONE
-                    | Audience::AUDIENCE_FRIENDS_OF_FRIENDS
-                    | Audience::AUDIENCE_NOBODY
-            )
-        ),
-        invalid,
-        "SETTINGS_INVALID",
-        "discoverable_to must be everyone, friends of friends or nobody"
-    );
-    check_audience(&p.friend_list_visible_to, "friend_list_visible_to")?;
-    check_audience(&p.footprints_visible_to, "footprints_visible_to")?;
-    check_audience(&p.direct_messages_from, "direct_messages_from")?;
-    check_audience(&p.calls_from, "calls_from")?;
-    ensure!(
-        (0..=3650).contains(&p.location_history_days),
-        invalid,
-        "SETTINGS_INVALID",
-        "location_history_days must be 0-3650"
-    );
-    ensure!(
-        matches!(
-            p.default_note_visibility.as_known(),
-            Some(
-                Visibility::VISIBILITY_PUBLIC
-                    | Visibility::VISIBILITY_FOLLOWERS
-                    | Visibility::VISIBILITY_FRIENDS
-                    | Visibility::VISIBILITY_PRIVATE
-            )
-        ),
-        invalid,
-        "SETTINGS_INVALID",
-        "default_note_visibility must be public, followers, friends or private"
-    );
-    // Unspecified: a client that does not know the setting (the stored one stays).
-    ensure!(
-        matches!(
-            p.birthday_visible_to.as_known(),
-            Some(
-                Audience::AUDIENCE_UNSPECIFIED
-                    | Audience::AUDIENCE_EVERYONE
-                    | Audience::AUDIENCE_FRIENDS
-                    | Audience::AUDIENCE_NOBODY
-            )
-        ),
-        invalid,
-        "SETTINGS_INVALID",
-        "birthday_visible_to must be everyone, friends or nobody"
-    );
-    Ok(())
-}
-
-pub fn validate_appearance(a: &AppearanceSettings) -> AppResult<()> {
-    ensure!(
-        matches!(a.theme.as_str(), "system" | "light" | "dark"),
-        invalid,
-        "SETTINGS_INVALID",
-        "theme must be system, light or dark"
-    );
-    ensure!(
-        !a.map_style.is_empty()
-            && a.map_style.len() <= 32
-            && a.map_style.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        invalid,
-        "SETTINGS_INVALID",
-        "invalid map style"
-    );
-    ensure!(is_hex_color(&a.accent_color), invalid, "SETTINGS_INVALID", "accent_color must be #rrggbb");
-    ensure!((0..=5).contains(&a.dopamine_level), invalid, "SETTINGS_INVALID", "dopamine_level must be 0-5");
-    ensure!(
-        matches!(a.distance_unit.as_str(), "km" | "mi"),
-        invalid,
-        "SETTINGS_INVALID",
-        "distance_unit must be km or mi"
-    );
-    if let Some(colors) = a.custom_colors.as_option() {
-        validate_theme_colors(colors)?;
-    }
-    Ok(())
-}
-
-/// Most tokens one theme of the theme editor may recolour (the apps have 22).
-const MAX_THEME_COLORS: usize = 64;
-
-fn is_hex_color(value: &str) -> bool {
-    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// Token names stay short kebab-case names; which ones exist is the apps' business.
-fn is_token_name(name: &str) -> bool {
-    (1..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-fn validate_theme_colors(colors: &ThemeColors) -> AppResult<()> {
-    for theme in [&colors.light, &colors.dark] {
-        ensure!(
-            theme.len() <= MAX_THEME_COLORS,
-            invalid,
-            "SETTINGS_INVALID",
-            "at most {MAX_THEME_COLORS} custom colours per theme"
-        );
-        for (name, color) in theme {
-            ensure!(
-                is_token_name(name) && is_hex_color(color),
-                invalid,
-                "SETTINGS_INVALID",
-                "custom colours map token names to #rrggbb"
-            );
-        }
-    }
-    Ok(())
-}
-
 /// A user's privacy settings as they apply today: the stored ones (or the
 /// defaults), within the limits for minors for an account under 18.
 /// Defaults for an unknown user.
@@ -327,6 +198,8 @@ pub async fn privacy_of_many(
 
 #[cfg(test)]
 mod tests {
+    use tokuly_proto::identity::ThemeColors;
+
     use super::*;
 
     #[test]
@@ -349,43 +222,14 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_out_of_range_values() {
-        let mut a = default_appearance();
-        assert!(validate_appearance(&a).is_ok());
-        a.dopamine_level = 9;
-        assert!(validate_appearance(&a).is_err());
-        let mut a = default_appearance();
-        a.accent_color = "red".into();
-        assert!(validate_appearance(&a).is_err());
-        let mut p = default_privacy();
-        assert!(validate_privacy(&p).is_ok());
-        p.friend_requests_from = Audience::AUDIENCE_UNSPECIFIED.into();
-        assert!(validate_privacy(&p).is_err());
-    }
-
-    #[test]
-    fn custom_colors_are_token_names_to_hex_colors_and_survive_json() {
+    fn custom_colors_survive_json() {
         let mut a = default_appearance();
         let mut colors = ThemeColors::default();
         colors.light.insert("ink-soft".into(), "#334455".into());
         colors.dark.insert("bg".into(), "#000000".into());
         a.custom_colors = colors.clone().into();
-        assert!(validate_appearance(&a).is_ok());
         let back = appearance_from_json(&serde_json::to_value(&a).unwrap());
         assert_eq!(back.custom_colors.as_option(), Some(&colors));
-
-        for (name, color) in [("ink", "red"), ("Ink", "#334455"), ("", "#334455"), ("a;b", "#334455")] {
-            let mut bad = ThemeColors::default();
-            bad.light.insert(name.into(), color.into());
-            a.custom_colors = bad.into();
-            assert!(validate_appearance(&a).is_err(), "{name}: {color}");
-        }
-        let many = ThemeColors {
-            dark: (0..=MAX_THEME_COLORS).map(|i| (format!("t{i}"), "#000000".to_string())).collect(),
-            ..Default::default()
-        };
-        a.custom_colors = many.into();
-        assert!(validate_appearance(&a).is_err());
     }
 
     #[test]

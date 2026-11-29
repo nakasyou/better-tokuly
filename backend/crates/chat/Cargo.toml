@@ -33,7 +33,6 @@ tracing.workspace = true
 anyhow.workspace = true
 unicode-segmentation.workspace = true
 # LiveKit access tokens (HS256 JWT) and its Twirp API; the Anthropic Messages API.
-jsonwebtoken.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 url.workspace = true
@@ -48,3 +47,5 @@ tokuly-testkit.workspace = true
 tokuly-admin.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 axum.workspace = true
+# The LiveKit room service stub speaks protobuf, as LiveKit does.
+prost.workspace = true

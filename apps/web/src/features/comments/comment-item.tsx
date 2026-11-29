@@ -1,3 +1,4 @@
+import { useStore } from "@tanstack/react-form";
 import {
   type QueryClient,
   useInfiniteQuery,
@@ -6,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { common, create, engagement, toMillis } from "@tokuly/api";
+import { COMMENT_INPUT_MAX, commentTextRule } from "@tokuly/core/engagement/rules";
 import { journal } from "@tokuly/core/query";
 import {
   Ban,
@@ -27,6 +29,7 @@ import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import { ConfirmDialog } from "#/components/ui/confirm";
 import { Dialog } from "#/components/ui/dialog";
+import { refuseFields, useAppForm } from "#/components/ui/form";
 import { Menu, type MenuAction } from "#/components/ui/menu";
 import { Spinner } from "#/components/ui/spinner";
 import { EmojiText } from "#/features/emoji";
@@ -35,6 +38,7 @@ import { StampImage, StampSheet } from "#/features/stamps";
 import { cn } from "#/lib/cn";
 import { errorMessage } from "#/lib/errors";
 import { compactAge } from "#/lib/format";
+import { isInputMethodKey } from "#/lib/input-method";
 import { useTranslation } from "#/lib/use-translation";
 import {
   commentClient,
@@ -674,62 +678,85 @@ function CommentText({ comment }: { comment: Comment }) {
   );
 }
 
+/** Which field a refusal of the server belongs under. */
+const EDIT_FIELD_OF_REASON = { COMMENT_EMPTY: "text", COMMENT_TOO_LONG: "text" } as const;
+
 /** Changing the words of one's own comment, in place. */
 function EditForm({ comment, onDone }: { comment: Comment; onDone(): void }) {
   const { t } = useTranslation("comments");
   const thread = useThread();
   const queryClient = useQueryClient();
-  const [text, setText] = useState(comment.text);
   const hasAttachment = Boolean(comment.stamp || comment.image);
 
-  const save = useMutation({
-    mutationFn: () => commentClient().updateComment({ commentId: comment.id, text: text.trim() }),
-    onSuccess: ({ comment: updated }) => {
-      if (updated) {
-        putComment(queryClient, thread.subject, updated);
-        // The new words may have tripped the owner's filters.
-        if (comment.status === CommentStatus.PUBLISHED && updated.status === CommentStatus.HELD)
-          toast.message(t("composer.held"));
+  const form = useAppForm({
+    defaultValues: { text: comment.text },
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        const { comment: updated } = await commentClient().updateComment({
+          commentId: comment.id,
+          text: value.text.trim(),
+        });
+        if (updated) {
+          putComment(queryClient, thread.subject, updated);
+          // The new words may have tripped the owner's filters.
+          if (comment.status === CommentStatus.PUBLISHED && updated.status === CommentStatus.HELD)
+            toast.message(t("composer.held"));
+        }
+        void queryClient.invalidateQueries({ queryKey: commentKeys.mine });
+        onDone();
+      } catch (error) {
+        const text = refuseFields(formApi, error, EDIT_FIELD_OF_REASON, "comments");
+        if (text) toast.error(text);
       }
-      void queryClient.invalidateQueries({ queryKey: commentKeys.mine });
-      onDone();
     },
-    onError: (error) => toast.error(errorMessage(error, { namespace: "comments" })),
   });
-  const unchanged = text.trim() === comment.text.trim();
-  const canSave = !unchanged && text.length <= 1000 && (text.trim().length > 0 || hasAttachment);
+  const unchanged = useStore(
+    form.store,
+    (state) => state.values.text.trim() === comment.text.trim(),
+  );
 
   return (
-    <form
-      className="mt-1.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSave) save.mutate();
-      }}
-    >
-      <textarea
-        // biome-ignore lint/a11y/noAutofocus: the person just chose "edit".
-        autoFocus
-        value={text}
-        maxLength={1200}
-        aria-label={t("actions.edit")}
-        className="field-sizing-content block max-h-60 min-h-20 w-full resize-none rounded-control border-2 border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed outline-none focus:border-brand"
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onDone();
-          else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && canSave)
-            save.mutate();
-        }}
-      />
-      <div className="mt-2 flex justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={onDone}>
-          {t("composer.cancel")}
-        </Button>
-        <Button type="submit" size="sm" disabled={!canSave} loading={save.isPending}>
-          {t("composer.save")}
-        </Button>
-      </div>
-    </form>
+    <form.AppForm>
+      <form.Form className="mt-1.5">
+        <form.AppField name="text" validators={{ onChange: commentTextRule(hasAttachment) }}>
+          {(field) => (
+            <>
+              <field.Control>
+                {(text: string, change) => (
+                  <textarea
+                    // biome-ignore lint/a11y/noAutofocus: the person just chose "edit".
+                    autoFocus
+                    value={text}
+                    maxLength={COMMENT_INPUT_MAX}
+                    aria-label={t("actions.edit")}
+                    className="field-sizing-content block max-h-60 min-h-20 w-full resize-none rounded-control border-2 border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed outline-none focus:border-brand"
+                    onChange={(event) => change(event.target.value)}
+                    onBlur={field.handleBlur}
+                    onKeyDown={(event) => {
+                      // Escape and Enter while a Japanese conversion is under way belong to the
+                      // input method (Escape takes the conversion back, it does not end the edit).
+                      if (isInputMethodKey(event)) return;
+                      if (event.key === "Escape") onDone();
+                      else if (event.key === "Enter" && (event.metaKey || event.ctrlKey))
+                        event.currentTarget.form?.requestSubmit();
+                    }}
+                  />
+                )}
+              </field.Control>
+              <field.Errors namespace="comments" />
+            </>
+          )}
+        </form.AppField>
+        <div className="mt-2 flex justify-end gap-2">
+          <Button variant="ghost" size="sm" onClick={onDone}>
+            {t("composer.cancel")}
+          </Button>
+          <form.SubmitButton size="sm" disabled={unchanged}>
+            {t("composer.save")}
+          </form.SubmitButton>
+        </div>
+      </form.Form>
+    </form.AppForm>
   );
 }
 

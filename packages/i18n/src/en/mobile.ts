@@ -424,6 +424,14 @@ export default {
   miniApps: {
     back: "Back",
     byline: "A mini app by @{{handle}}",
+    store: {
+      title: "Send a mini app",
+      lead: "The mini app you pick arrives in this chat as a card. Open it together!",
+      search: "Search mini apps",
+      empty: "No mini apps yet",
+      noMatch: "Nothing found. Try other words",
+      failed: "Couldn't load mini apps",
+    },
     unavailable: "This mini app cannot be opened",
     left: "Pages outside the mini app cannot be opened here",
     menu: {

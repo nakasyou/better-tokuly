@@ -106,6 +106,37 @@ async fn likes_boosts_replies_and_mentions_reach_our_notes() {
 }
 
 #[tokio::test]
+async fn a_post_made_private_afterwards_stops_counting_and_showing() {
+    let ctx = start().await;
+    let remote = Remote::start().await;
+    let yui = ctx.federating("yui").await;
+    let (note, note_url) = published(&ctx, &yui, "どう思う?").await;
+    let send = |name: &'static str, kind: &'static str, object: Value| {
+        let request = remote.signed(name, "/ap/inbox", &remote.activity(name, kind, &object));
+        let ctx = &ctx;
+        async move { ctx.send(request).await.status }
+    };
+    let narrowed = |mut object: Value, name: &str| {
+        object["to"] = json!([format!("{}/followers", remote.actor(name))]);
+        object["cc"] = json!([]);
+        object
+    };
+    // A public reply counts; made followers-only, it does not any more.
+    let answer = reply(&remote, "carol", "いいと思う", Some(&note_url), &[]);
+    send("carol", "Create", answer.clone()).await;
+    assert_eq!(counters(&ctx, &yui, note).await, (0, 0, 1));
+    assert_eq!(send("carol", "Update", narrowed(answer, "carol")).await, 202);
+    assert_eq!(counters(&ctx, &yui, note).await, (0, 0, 0));
+    // A followed account's public post leaves the timeline the same way.
+    ctx.follow_accepted(&yui, &remote, "bob").await;
+    let post = remote.note("bob", "<p>みんなへ</p>");
+    send("bob", "Create", post.clone()).await;
+    assert_eq!(remote_posts(&ctx, &yui).await, 1);
+    send("bob", "Update", narrowed(post, "bob")).await;
+    assert_eq!(remote_posts(&ctx, &yui).await, 0);
+}
+
+#[tokio::test]
 async fn blocks_minors_hidden_servers_and_muted_words_hold() {
     let ctx = start().await;
     let remote = Remote::start().await;
@@ -332,4 +363,162 @@ async fn a_like_is_named_on_its_own_server() {
     assert_eq!(ctx.send(remote.signed("mallory", "/ap/inbox", &squatted)).await.status, 400);
     assert_eq!(ctx.send(remote.signed("bob", "/ap/inbox", &bobs)).await.status, 202);
     assert_eq!(counters(&ctx, &yui, note).await, (1, 0, 0));
+}
+
+/// An account of `host` as if fetched just now (no request leaves), followed
+/// by `user` and read in their timeline.
+async fn known_and_read(ctx: &Ctx, user: &TestUser, host: &str, name: &str) -> String {
+    let uri = format!("https://{host}/users/{name}");
+    sqlx::query(
+        "INSERT INTO federation_remote_actors (uri, host, inbox, key_id, public_key_pem, username, fetched_at)
+         VALUES ($1, $2, $1 || '/inbox', $1 || '#key', '', $3, now())",
+    )
+    .bind(&uri)
+    .bind(host)
+    .bind(name)
+    .execute(&ctx.app.core.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO federation_following (user_id, actor_uri, follow_id, state) VALUES ($1, $2, $3, 'accepted')",
+    )
+    .bind(user.id)
+    .bind(&uri)
+    .bind(format!("{HERE}/follows/{}", Uuid::now_v7()))
+    .execute(&ctx.app.core.db)
+    .await
+    .unwrap();
+    let mut tx = ctx.app.core.db.begin().await.unwrap();
+    let author = tokuly_notes::remote::RemoteAuthor {
+        actor_uri: uri.clone(),
+        address: format!("@{name}@{host}"),
+        display_name: name.into(),
+        profile_url: String::new(),
+        avatar_url: String::new(),
+    };
+    tokuly_notes::remote::add_reader(&mut tx, user.id, &author).await.unwrap();
+    tx.commit().await.unwrap();
+    uri
+}
+
+async fn reads(ctx: &Ctx, user: &TestUser, uri: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM note_remote_readers r JOIN note_remote_authors a ON a.id = r.author_id
+                        WHERE r.user_id = $1 AND a.actor_uri = $2)",
+    )
+    .bind(user.id)
+    .bind(uri)
+    .fetch_one(&ctx.app.core.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn hiding_a_server_hides_its_subdomains_and_no_more() {
+    let ctx = start().await;
+    let yui = ctx.federating("yui").await;
+    let sub = known_and_read(&ctx, &yui, "a.shady.example", "x").await;
+    let sibling = known_and_read(&ctx, &yui, "notshady.example", "y").await;
+    let hidden = |uri: String| {
+        let (ctx, yui) = (&ctx, &yui);
+        async move {
+            let found = ctx.rpc("LookUpRemoteAccount", Some(yui), json!({ "address": uri })).await.unwrap();
+            found["account"]["serverHidden"] == true
+        }
+    };
+    ctx.rpc("HideRemoteServer", Some(&yui), json!({ "host": "shady.example" })).await.unwrap();
+    assert!(!reads(&ctx, &yui, &sub).await, "the subdomain's account left the timeline");
+    assert!(hidden(sub.clone()).await);
+    assert!(reads(&ctx, &yui, &sibling).await && !hidden(sibling.clone()).await, "another domain is not touched");
+    // Showing the subdomain lifts the hiding of the domain it is under.
+    ctx.rpc("UnhideRemoteServer", Some(&yui), json!({ "host": "a.shady.example" })).await.unwrap();
+    assert!(reads(&ctx, &yui, &sub).await && !hidden(sub.clone()).await);
+}
+
+#[tokio::test]
+async fn an_icann_suffix_is_no_server() {
+    let ctx = start().await;
+    let moderator = ctx.app.user_with_roles("mod", &["moderator"]).await;
+    let yui = ctx.federating("yui").await;
+    for host in ["co.jp", "co.uk"] {
+        let policy = json!({ "host": host, "policy": "INSTANCE_POLICY_SUSPEND", "reason": "全部" });
+        assert_eq!(ctx.admin("SetInstancePolicy", Some(&moderator), policy).await.unwrap_err(), "PUBLIC_SUFFIX");
+        assert_eq!(
+            ctx.rpc("HideRemoteServer", Some(&yui), json!({ "host": host })).await.unwrap_err(),
+            "PUBLIC_SUFFIX"
+        );
+    }
+    // A server under one holds for itself and its subdomains, not its neighbours.
+    let policy = json!({ "host": "b.co.jp", "policy": "INSTANCE_POLICY_SUSPEND", "reason": "違法な内容" });
+    ctx.admin("SetInstancePolicy", Some(&moderator), policy).await.unwrap();
+    assert_eq!(ctx.fed.policy_of("m.b.co.jp").await.unwrap(), Policy::Suspend);
+    assert_eq!(ctx.fed.policy_of("c.co.jp").await.unwrap(), Policy::None);
+}
+
+#[tokio::test]
+async fn a_service_that_hands_out_names_is_decided_about_as_a_whole_or_per_name() {
+    let ctx = start().await;
+    let moderator = ctx.app.user_with_roles("mod", &["moderator"]).await;
+    let suspend = |host: &str| json!({ "host": host, "policy": "INSTANCE_POLICY_SUSPEND", "reason": "スパム" });
+    // The whole service (a private entry of the list): every name it hands out.
+    ctx.admin("SetInstancePolicy", Some(&moderator), suspend("ngrok-free.app")).await.unwrap();
+    for host in ["x1.ngrok-free.app", "x2.ngrok-free.app", "a.x3.ngrok-free.app"] {
+        assert_eq!(ctx.fed.policy_of(host).await.unwrap(), Policy::Suspend, "{host}");
+    }
+    // One name it handed out: that one only, never a neighbour.
+    ctx.admin("SetInstancePolicy", Some(&moderator), suspend("alice.github.io")).await.unwrap();
+    assert_eq!(ctx.fed.policy_of("alice.github.io").await.unwrap(), Policy::Suspend);
+    assert_eq!(ctx.fed.policy_of("m.alice.github.io").await.unwrap(), Policy::Suspend);
+    assert_eq!(ctx.fed.policy_of("bob.github.io").await.unwrap(), Policy::None);
+    // A person may hide a whole service too.
+    let yui = ctx.federating("yui").await;
+    ctx.rpc("HideRemoteServer", Some(&yui), json!({ "host": "github.io" })).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_suspension_of_a_service_decided_before_keeps_holding() {
+    let ctx = start().await;
+    // As stored by an earlier version, before private entries were told apart.
+    sqlx::query("INSERT INTO federation_instances (host, policy, reason) VALUES ('fly.dev', 'suspend', 'スパム')")
+        .execute(&ctx.app.core.db)
+        .await
+        .unwrap();
+    assert_eq!(ctx.fed.policy_of("spam1.fly.dev").await.unwrap(), Policy::Suspend);
+    assert_eq!(ctx.fed.policy_of("fly.dev").await.unwrap(), Policy::Suspend);
+}
+
+#[tokio::test]
+async fn a_reply_behind_a_content_warning_is_quoted_by_its_warning() {
+    let ctx = start().await;
+    let remote = Remote::start().await;
+    let yui = ctx.federating("yui").await;
+    let (_, note_url) = published(&ctx, &yui, "映画みた!").await;
+    let send = |name: &'static str, object: Value| {
+        let request = remote.signed(name, "/ap/inbox", &remote.activity(name, "Create", &object));
+        let ctx = &ctx;
+        async move { ctx.send(request).await.status }
+    };
+    let mut spoiler = reply(&remote, "carol", "犯人は執事", Some(&note_url), &[]);
+    spoiler["summary"] = json!("ネタバレ");
+    assert_eq!(send("carol", spoiler).await, 202);
+    // `sensitive` without a line, and a mention behind a warning.
+    let mut sensitive = reply(&remote, "dave", "見ないで", Some(&note_url), &[]);
+    sensitive["sensitive"] = json!(true);
+    send("dave", sensitive).await;
+    let mut mention = reply(&remote, "erin", "結末は", None, &[ctx.actor_url(&yui).await]);
+    mention["summary"] = json!("<p>ネタバレ注意</p>");
+    send("erin", mention).await;
+
+    let bodies: Vec<(String, Value)> =
+        notices(&ctx, &yui).await.into_iter().map(|(kind, notice)| (kind, notice["body"].clone())).collect();
+    assert_eq!(bodies.len(), 3);
+    assert_eq!(bodies[0].1["ja"], "⚠️ ネタバレ");
+    assert_eq!(bodies[1].1["ja"], "注意書きのついた投稿");
+    assert_eq!(bodies[1].1["en"], "A post with a content warning");
+    assert_eq!((bodies[2].0.as_str(), &bodies[2].1["ja"]), ("note.remote_mention", &json!("⚠️ ネタバレ注意")));
+    for (_, body) in &bodies {
+        for hidden in ["犯人", "見ないで", "結末"] {
+            assert!(!body.to_string().contains(hidden), "{body} quotes what the warning covers");
+        }
+    }
 }

@@ -15,6 +15,10 @@ ignore = [
   # rsa only to verify the signatures of passkeys and attestations (public keys); no fixed
   # version exists.
   { id = "RUSTSEC-2023-0071", reason = "rsa: only signature verification with public keys (webauthn-rs), no fix released" },
+  # Wrong results only from the AVX-512 backend, which needs a nightly compiler and an explicit
+  # cfg; we build on stable (rust-toolchain.toml), so 4.x runs the AVX2 or serial backend. The
+  # 5.x copy is updated; no fixed 4.x exists.
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.x: the AVX-512 backend needs nightly; we build on stable" },
 ]
 
 [licenses]

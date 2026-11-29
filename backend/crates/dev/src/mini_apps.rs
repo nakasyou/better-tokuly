@@ -31,6 +31,10 @@ const MAX_PEOPLE: usize = 21;
 /// Friends the picker asks about at once.
 const MAX_CHECKED: usize = 200;
 const MAX_URL_LEN: usize = 2000;
+/// Mini apps on one page of the store; each is checked to be usable on its own.
+const MAX_STORE_PAGE_SIZE: i64 = 30;
+/// Characters of a store search.
+const MAX_QUERY_LEN: usize = 50;
 const MODERATOR: &str = "moderator";
 
 /// The mini-app scopes: what the bridge may hand a mini app, in the words
@@ -206,6 +210,26 @@ impl MiniAppRow {
     }
 }
 
+/// The approved copy `live` of application `app_id`, as people open it.
+fn mini_app(app_id: Uuid, live: MiniAppManifest, developer: tokuly_proto::common::UserSummary) -> MiniApp {
+    let origin = url::Url::parse(&live.launch_url).map(|url| url.origin().ascii_serialization()).unwrap_or_default();
+    MiniApp {
+        app_id: app_id.to_string(),
+        name: live.name,
+        icon: live.icon,
+        launch_url: live.launch_url,
+        origin,
+        scopes: describe(&live.scopes),
+        developer: developer.into(),
+        ..Default::default()
+    }
+}
+
+/// `query` as a `LIKE … ESCAPE '\'` pattern matching any text that contains it.
+fn contains_pattern(query: &str) -> String {
+    format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+}
+
 impl Dev {
     async fn mini_app_row(&self, app_id: Uuid) -> AppResult<Option<MiniAppRow>> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE app_id = $1")))
@@ -234,20 +258,10 @@ impl Dev {
         let app_id = Uuid::parse_str(app_id).map_err(|_| not_found())?;
         let app = self.find_app(app_id).await?.filter(|app| app.is_usable(&self.identity)).ok_or_else(not_found)?;
         let live = self.mini_app_row(app_id).await?.and_then(|row| row.live()).ok_or_else(not_found)?;
-        let origin =
-            url::Url::parse(&live.launch_url).map(|url| url.origin().ascii_serialization()).unwrap_or_default();
         let developer = tokuly_identity::summary(&self.core, app.owner_id).await?;
-        let mini_app = MiniApp {
-            app_id: app_id.to_string(),
-            name: live.name,
-            icon: live.icon,
-            launch_url: live.launch_url,
-            origin,
-            scopes: describe(&live.scopes),
-            developer: developer.into(),
-            ..Default::default()
-        };
-        let approved = Approved { app_id, origin: mini_app.origin.clone(), scopes: live.scopes };
+        let scopes = live.scopes.clone();
+        let mini_app = mini_app(app_id, live, developer);
+        let approved = Approved { app_id, origin: mini_app.origin.clone(), scopes };
         Ok((mini_app, approved))
     }
 
@@ -435,6 +449,62 @@ impl MiniAppService for Dev {
             let (mini_app, approved) = self.openable_mini_app(request.app_id).await?;
             let granted_scopes = self.granted_scopes(&approved, user_id).await?;
             ok(GetMiniAppResponse { mini_app: mini_app.into(), granted_scopes, ..Default::default() })
+        })
+        .await
+    }
+
+    async fn list_mini_apps(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, ListMiniAppsRequest>,
+    ) -> ServiceResult<ListMiniAppsResponse> {
+        handle(async {
+            let user_id = ctx.require_session()?.user_id;
+            // A search runs as the person types (debounced by the clients).
+            self.limit_consent(user_id, "mini-app-store", 120).await?;
+            let query = request.query.trim();
+            ensure!(
+                query.chars().count() <= MAX_QUERY_LEN,
+                invalid,
+                "QUERY_TOO_LONG",
+                "a search is at most 50 characters"
+            );
+            let page = Page::from_view(request.page.as_option(), MAX_STORE_PAGE_SIZE);
+            let after: Option<(Time, Uuid)> = page.decode()?;
+            let (after_at, after_id) = after.unzip();
+            let pattern = (!query.is_empty()).then(|| contains_pattern(&query.to_lowercase()));
+            let mut rows: Vec<MiniAppRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "{SELECT} WHERE live_name IS NOT NULL AND approved_at IS NOT NULL
+                   AND ($1::text IS NULL OR lower(live_name) LIKE $1 ESCAPE '\\')
+                   AND ($2::timestamptz IS NULL OR (approved_at, app_id) < ($2, $3))
+                 ORDER BY approved_at DESC, app_id DESC LIMIT $4"
+            )))
+            .bind(pattern)
+            .bind(after_at)
+            .bind(after_id)
+            .bind(page.fetch())
+            .fetch_all(&self.core.db)
+            .await?;
+            let info = page.finish(&mut rows, |row| (row.approved_at.unwrap_or_default(), row.app_id));
+            // An application taken down, or whose owner cannot use Tokuly, is left out as it
+            // is everywhere else: as if it did not exist.
+            let mut usable = Vec::with_capacity(rows.len());
+            for row in rows {
+                if let Some(app) = self.find_app(row.app_id).await?.filter(|app| app.is_usable(&self.identity)) {
+                    usable.push((row, app.owner_id));
+                }
+            }
+            // Nor does anyone find the mini apps of a developer they blocked or who blocked them.
+            let owners: Vec<Uuid> = usable.iter().map(|(_, owner)| *owner).collect();
+            let hidden = self.identity.hidden_among(user_id, &owners).await?;
+            usable.retain(|(_, owner)| !hidden.contains(owner));
+            let owners: Vec<Uuid> = usable.iter().map(|(_, owner)| *owner).collect();
+            let developers = tokuly_identity::summaries(&self.core, &owners).await?;
+            let mini_apps = usable
+                .into_iter()
+                .filter_map(|(row, owner)| Some(mini_app(row.app_id, row.live()?, developers.get(&owner)?.clone())))
+                .collect();
+            ok(ListMiniAppsResponse { mini_apps, page: info.into(), ..Default::default() })
         })
         .await
     }

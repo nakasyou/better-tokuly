@@ -1,3 +1,4 @@
+import { useStore } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { community } from "@tokuly/api";
@@ -7,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import { ConfirmDialog } from "#/components/ui/confirm";
 import { TextField } from "#/components/ui/field";
+import { refuseFields, useAppForm } from "#/components/ui/form";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
 import { communityClient, NS } from "../api";
@@ -17,7 +19,7 @@ import {
   draftQuestions,
   draftRules,
   draftTags,
-  useHandleCheck,
+  FIELD_OF_REASON,
 } from "../community-form";
 import { Notice, SectionTitle } from "../parts";
 
@@ -26,38 +28,42 @@ export function SettingsSection({ community: c }: { community: community.Communi
   const { t } = useTranslation(NS);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState(() => draftOf(c));
   const [closing, setClosing] = useState(false);
   const [confirmHandle, setConfirmHandle] = useState("");
-  const check = useHandleCheck(draft.handle, c.handle);
 
-  const save = useMutation({
-    mutationFn: () =>
-      communityClient().updateCommunity({
-        communityId: c.id,
-        ...draftFields(draft),
-        tags: { values: draftTags(draft) },
-        rules: { rules: draftRules(draft) },
-        joinQuestions: { values: draftQuestions(draft) },
-        iconAssetId: draft.icon === undefined ? undefined : (draft.icon?.assetId ?? ""),
-        bannerAssetId: draft.banner === undefined ? undefined : (draft.banner?.assetId ?? ""),
-      }),
-    onSuccess: ({ community: next }) => {
-      if (!next) return;
-      storeCommunity(queryClient, next);
-      void queryClient.invalidateQueries({ queryKey: communityKeys.my });
-      setDraft(draftOf(next));
-      toast.success(t("saved"));
-      // A new handle is a new address.
-      if (next.handle !== c.handle)
-        void navigate({
-          to: "/g/$handle/manage/$section",
-          params: { handle: next.handle, section: "settings" },
-          replace: true,
+  const form = useAppForm({
+    defaultValues: draftOf(c),
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        const { community: next } = await communityClient().updateCommunity({
+          communityId: c.id,
+          ...draftFields(value),
+          tags: { values: draftTags(value) },
+          rules: { rules: draftRules(value) },
+          joinQuestions: { values: draftQuestions(value) },
+          iconAssetId: value.icon === undefined ? undefined : (value.icon?.assetId ?? ""),
+          bannerAssetId: value.banner === undefined ? undefined : (value.banner?.assetId ?? ""),
         });
+        if (!next) return;
+        storeCommunity(queryClient, next);
+        void queryClient.invalidateQueries({ queryKey: communityKeys.my });
+        formApi.reset(draftOf(next));
+        toast.success(t("saved"));
+        // A new handle is a new address.
+        if (next.handle !== c.handle)
+          void navigate({
+            to: "/g/$handle/manage/$section",
+            params: { handle: next.handle, section: "settings" },
+            replace: true,
+          });
+      } catch (error) {
+        const text = refuseFields(formApi, error, FIELD_OF_REASON, NS);
+        if (text) toast.error(text);
+      }
     },
-    onError: (error) => toast.error(errorMessage(error, { namespace: NS })),
   });
+  const visibility = useStore(form.store, (state) => state.values.visibility);
+
   const close = useMutation({
     mutationFn: () => communityClient().deleteCommunity({ communityId: c.id }),
     onSuccess: () => {
@@ -68,28 +74,22 @@ export function SettingsSection({ community: c }: { community: community.Communi
     },
     onError: (error) => toast.error(errorMessage(error, { namespace: NS })),
   });
-  const ready =
-    Boolean(draft.name.trim()) && draft.handle.length >= 3 && check.settled && check.available;
 
   return (
     <div>
-      {draft.visibility !== c.visibility && (
+      {visibility !== c.visibility && (
         <Notice tone="warn" className="mb-4">
           {t("manage.settings.visibilityChange")}
         </Notice>
       )}
-      <CommunityFields draft={draft} onChange={setDraft} current={c} />
-      <Button
-        block
-        size="lg"
-        className="mt-6"
-        loading={save.isPending}
-        disabled={!ready}
-        onClick={() => save.mutate()}
-      >
-        {t("save")}
-      </Button>
-
+      <form.AppForm>
+        <form.Form>
+          <CommunityFields form={form} current={c} />
+          <form.SubmitButton block size="lg" className="mt-6">
+            {t("save")}
+          </form.SubmitButton>
+        </form.Form>
+      </form.AppForm>
       {can(c, community.Permission.DELETE_COMMUNITY) && (
         <>
           <SectionTitle>{t("manage.settings.danger")}</SectionTitle>

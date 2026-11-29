@@ -297,6 +297,7 @@ impl Identity {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AuthService for Identity {
     async fn sign_up(
         &self,
@@ -309,7 +310,6 @@ impl AuthService for Identity {
         let core = &self.core;
         ensure!(self.cfg.registration_open, denied, "REGISTRATION_CLOSED", "sign-ups are currently closed");
         core.cache.rate_limit(&format!("signup:{}", meta.ip), 10, Duration::from_secs(3600)).await?;
-        ensure!(req.accept_terms, invalid, "TERMS_REQUIRED", "you must accept the terms of service");
 
         let email = users::validate_email(&req.email)?;
         users::validate_password(&req.password)?;

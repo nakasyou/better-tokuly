@@ -31,7 +31,6 @@ pub(crate) const LABEL_HOME: i32 = PlaceLabel::PLACE_LABEL_HOME as i32;
 pub(crate) const LABEL_CUSTOM: i32 = PlaceLabel::PLACE_LABEL_CUSTOM as i32;
 
 pub(crate) const DEFAULT_RADIUS_M: f64 = 80.0;
-pub(crate) const MIN_RADIUS_M: f64 = 25.0;
 pub(crate) const MAX_RADIUS_M: f64 = 1000.0;
 /// GPS error allowed on top of a place's radius when matching a stay.
 const MATCH_ALLOWANCE_M: f64 = 20.0;
@@ -151,18 +150,9 @@ pub(crate) fn clean_label(label: buffa::EnumValue<PlaceLabel>) -> AppResult<i16>
     }
 }
 
-/// 0 means the default radius.
-pub(crate) fn clean_radius(radius_m: f64) -> AppResult<f64> {
-    if radius_m == 0.0 {
-        return Ok(DEFAULT_RADIUS_M);
-    }
-    ensure!(
-        radius_m.is_finite() && (MIN_RADIUS_M..=MAX_RADIUS_M).contains(&radius_m),
-        invalid,
-        "INVALID_RADIUS",
-        "the radius must be {MIN_RADIUS_M}-{MAX_RADIUS_M} meters"
-    );
-    Ok(radius_m)
+/// 0 means the default radius; others are 25-1000 m (the requests' rule).
+pub(crate) fn radius_or_default(radius_m: f64) -> f64 {
+    if radius_m == 0.0 { DEFAULT_RADIUS_M } else { radius_m }
 }
 
 /// Public, friends or private; unspecified means private. Home, work and
@@ -522,11 +512,8 @@ mod tests {
 
     #[test]
     fn radius_label_and_visibility_have_defaults_and_bounds() {
-        assert_eq!(clean_radius(0.0).unwrap(), DEFAULT_RADIUS_M);
-        assert_eq!(clean_radius(150.0).unwrap(), 150.0);
-        for bad in [10.0, 5000.0, -1.0, f64::NAN] {
-            assert_eq!(clean_radius(bad).unwrap_err().reason, "INVALID_RADIUS", "{bad}");
-        }
+        assert_eq!(radius_or_default(0.0), DEFAULT_RADIUS_M);
+        assert_eq!(radius_or_default(150.0), 150.0);
         assert_eq!(clean_label(PlaceLabel::PLACE_LABEL_UNSPECIFIED.into()).unwrap() as i32, LABEL_CUSTOM);
         assert_eq!(clean_label(PlaceLabel::PLACE_LABEL_HOME.into()).unwrap() as i32, LABEL_HOME);
         assert_eq!(clean_label(buffa::EnumValue::from(77)).unwrap_err().reason, "INVALID_LABEL");

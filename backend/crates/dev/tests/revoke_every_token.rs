@@ -66,8 +66,10 @@ async fn every_token_that_existed_stops_working_and_one_made_meanwhile_does_not(
     let revoked = ctx.dev.revoke_every_token(started).await.unwrap();
     assert!(revoked.api_tokens >= 1101 && revoked.oauth_tokens >= 1, "{revoked:?}");
 
-    for secret in [&personal, &access, &renewed_access] {
-        assert_eq!(whoami(&elsewhere, &with_token(&alice, secret)).await.unwrap_err().reason, "TOKEN_REVOKED");
+    assert_eq!(whoami(&elsewhere, &with_token(&alice, &personal)).await.unwrap_err().reason, "TOKEN_REVOKED");
+    // OAuth tokens are removed from their store: strings nobody issued.
+    for secret in [&access, &renewed_access] {
+        assert_eq!(whoami(&elsewhere, &with_token(&alice, secret)).await.unwrap_err().reason, "TOKEN_INVALID");
     }
     for refresh_token in [&refresh_token, &renewed_refresh] {
         assert_eq!(

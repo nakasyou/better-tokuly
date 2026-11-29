@@ -1,5 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type common, engagement, media } from "@tokuly/api";
+import {
+  COMMENT_INPUT_MAX,
+  COMMENT_MAX,
+  commentLength,
+  commentRefusal,
+} from "@tokuly/core/engagement/rules";
 import { ChevronDown, Clock, ImagePlus, SendHorizontal, Smile, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -29,7 +35,6 @@ import { formatClock } from "./clock";
 import { completeMention, mentionAtCaret } from "./text";
 import { useThread } from "./thread-context";
 
-const MAX_LENGTH = 1000;
 const IDENTITY_KEY = "tokuly.comments.identity";
 
 /** The channel the person last commented as in this browser ("" = as themselves). */
@@ -179,11 +184,10 @@ export function Composer({ replyTo, autoFocus, onCancel, onPosted }: ComposerPro
   };
 
   const uploading = Boolean(image && !image.assetId);
-  const canPost =
-    !uploading &&
-    !post.isPending &&
-    (text.trim().length > 0 || stamp !== null || Boolean(image?.assetId)) &&
-    text.length <= MAX_LENGTH;
+  // The server's rule: words, or a stamp or image with them; at most 1000 characters as stored.
+  const refusal = commentRefusal(text, stamp !== null || Boolean(image?.assetId));
+  const length = commentLength(text);
+  const canPost = !uploading && !post.isPending && refusal === undefined;
   const submit = () => {
     if (canPost) post.mutate();
   };
@@ -240,7 +244,7 @@ export function Composer({ replyTo, autoFocus, onCancel, onPosted }: ComposerPro
             // biome-ignore lint/a11y/noAutofocus: opened on purpose by tapping "reply" or "edit".
             autoFocus={autoFocus}
             rows={1}
-            maxLength={MAX_LENGTH + 200}
+            maxLength={COMMENT_INPUT_MAX}
             placeholder={replyTo ? t("composer.replyPlaceholder") : t("composer.placeholder")}
             aria-label={replyTo ? t("composer.replyPlaceholder") : t("composer.placeholder")}
             className="field-sizing-content block max-h-48 min-h-11 w-full resize-none bg-transparent px-4 py-2.5 text-[15px] leading-relaxed outline-none placeholder:text-ink-faint"
@@ -381,14 +385,14 @@ export function Composer({ replyTo, autoFocus, onCancel, onPosted }: ComposerPro
               )}
               {/* Kept together and to the right, also when the row wraps on a narrow phone. */}
               <div className="ml-auto flex items-center gap-1">
-                {text.length > MAX_LENGTH - 100 && (
+                {length > COMMENT_MAX - 100 && (
                   <span
                     className={cn(
                       "px-1 text-xs font-bold tabular-nums",
-                      text.length > MAX_LENGTH ? "text-danger" : "text-ink-faint",
+                      length > COMMENT_MAX ? "text-danger" : "text-ink-faint",
                     )}
                   >
-                    {text.length}/{MAX_LENGTH}
+                    {length}/{COMMENT_MAX}
                   </span>
                 )}
                 {onCancel && (

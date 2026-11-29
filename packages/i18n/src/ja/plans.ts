@@ -445,11 +445,6 @@ export default {
       deadlineHint: "しめきりの時間になったら自動で受付をおわるよ",
       description: "メモ",
       descriptionPlaceholder: "場所の候補とか、予算とか",
-      errors: {
-        title: "なんの日程か書いてね",
-        slots: "候補の日をえらんでね",
-        tooMany: "候補は{{max}}コまでだよ",
-      },
     },
   },
   countdown: {

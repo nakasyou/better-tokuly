@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tokuly server: third-party notices</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  pre { white-space: pre-wrap; background: #f6f6f6; padding: 1rem; font-size: 0.85rem; }
+  li { margin: 0.2rem 0; }
+  td { padding: 0.1rem 0.6rem 0.1rem 0; vertical-align: top; }
+</style>
+</head>
+<body>
+<h1>Third-party notices</h1>
+<p>The Tokuly server (the <code>tokuly</code> binary and the <code>backend</code> image) contains the
+Rust crates below, unmodified, under the licences that follow. The source of each, at the version
+shipped, is the <code>.crate</code> archive linked beside it on crates.io; its repository is linked
+too where it names one.</p>
+<p>The crates under the Mozilla Public License 2.0 are used unmodified. As section 3.2 of that
+licence requires, their Source Code Form is available, free of charge, from the <code>.crate</code>
+archive linked for each, and the Tokuly server's own licence does not limit or alter anyone's
+rights in that Source Code Form under the Mozilla Public License.</p>
+<p>The image also contains FFmpeg, under the GPL: see <code>third-party.md</code> next to this file
+(<code>docs/third-party.md</code> in the source repository).</p>
+
+<h2>Crates</h2>
+<table>
+<thead><tr><th>Crate</th><th>Licence</th><th>Source</th></tr></thead>
+<tbody>
+{{#each crates}}
+<tr><td>{{package.name}} {{package.version}}</td><td>{{license}}</td><td><a href="https://static.crates.io/crates/{{package.name}}/{{package.name}}-{{package.version}}.crate">source (.crate)</a>, <a href="https://crates.io/crates/{{package.name}}/{{package.version}}">crates.io</a>{{#if package.repository}}, <a href="{{package.repository}}">repository</a>{{/if}}</td></tr>
+{{/each}}
+</tbody>
+</table>
+
+<h2>Licence texts</h2>
+<ul>
+{{#each overview}}
+  <li>{{name}}: {{count}} crates</li>
+{{/each}}
+</ul>
+{{#each licenses}}
+<h3 id="licence-{{@index}}">{{name}}</h3>
+<p>{{#each used_by}}{{#if @index}}, {{/if}}{{crate.name}} {{crate.version}}{{/each}}</p>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>

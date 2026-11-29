@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints an image already in the registry that was built from the same files as HEAD:
 #
-#   tools/ci/registry-image.sh ci-backend backend -- backend proto buf.yaml buf.lock infra/docker/backend.Dockerfile
+#   tools/ci/registry-image.sh ci-backend backend -- backend proto buf.yaml buf.lock infra/docker/backend.Dockerfile tools/ci/third-party-notices.sh docs/third-party.md LICENSE
 #
 # Each package is searched, in order, for a version tagged sha-<commit> whose commit lies
 # between the last commit that changed the given paths and HEAD. Exits 1 when there is none.

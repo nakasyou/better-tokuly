@@ -71,6 +71,8 @@ jobs:
       maestro-shard-count: ${{ steps.shards.outputs.maestro-count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -126,6 +128,7 @@ jobs:
         with:
           # To tell which images in the registry were built from the same files.
           fetch-depth: 0
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -147,7 +150,7 @@ jobs:
               build+=" $name" images+=" $name=$REGISTRY/ci-$name:$TAG"
             fi
           }
-          choose backend backend proto buf.yaml buf.lock infra/docker/backend.Dockerfile
+          choose backend backend proto buf.yaml buf.lock infra/docker/backend.Dockerfile tools/ci/third-party-notices.sh docs/third-party.md LICENSE
           choose tiles infra/tiles
           choose postgres infra/postgres
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -235,7 +238,9 @@ jobs:
       TOKULY_PULL_POLICY: never
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/stack-images
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/stack-images
         with:
           images: ${{ needs.images.outputs.images }}
           artifact: ${{ needs.images.outputs.artifact }}
@@ -258,7 +263,7 @@ jobs:
           gateway="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q api)")"
           echo "TOKULY_E2E_HOST_FROM_API=$gateway" >> "$GITHUB_ENV"
 
-      - uses: ./.github/actions/setup-js
+      - uses: $/.github/actions/setup-js
       # The tests use Google Chrome (channel "chrome"), which GitHub's runner image already has;
       # installing it again took three minutes per shard.
       - name: Install the browser (when the runner has none)
@@ -299,7 +304,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-js
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: blob-report-*
@@ -327,6 +334,8 @@ jobs:
       SERVER: http://localhost:8080
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The APK depends on nothing but these files (and the address it is built for): when
       # they are unchanged, the one built for them before is reused.
       - name: An APK built from the same files
@@ -337,7 +346,7 @@ jobs:
           key: android-apk-${{ hashFiles('apps/mobile/**', 'packages/**', 'proto/**', 'pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml') }}-localhost-8080-touch-log
 
       - if: steps.apk.outputs.cache-hit != 'true'
-        uses: ./.github/actions/setup-js
+        uses: $/.github/actions/setup-js
       - if: steps.apk.outputs.cache-hit != 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -393,11 +402,13 @@ jobs:
       SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-apk
           path: ${{ runner.temp }}/apk
-      - uses: ./.github/actions/stack-images
+      - uses: $/.github/actions/stack-images
         with:
           images: ${{ needs.images.outputs.images }}
           artifact: ${{ needs.images.outputs.artifact }}
@@ -493,6 +504,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # One folder per shard: maestro-<n>/maestro.xml.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

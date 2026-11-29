@@ -1,6 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { identity } from "@tokuly/api";
-import { errorReason } from "@tokuly/api";
+import { errorReason, identity, maxLength, minLength } from "@tokuly/api";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
@@ -82,7 +81,8 @@ export function PasswordCard({ me }: { me: identity.Me }) {
           onChange={(event) => setNext(event.target.value)}
           error={error?.field === "next" ? error.message : undefined}
           autoComplete="new-password"
-          minLength={8}
+          minLength={minLength(identity.ChangePasswordRequestSchema, "newPassword")}
+          maxLength={maxLength(identity.ChangePasswordRequestSchema, "newPassword")}
           required
         />
         <Button

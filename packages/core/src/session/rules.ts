@@ -1,15 +1,17 @@
+import { identity } from "@tokuly/api";
 import * as v from "valibot";
+import { protoStringRule, protoTrueRule } from "../proto-rules";
 
 /**
  * The rules of the sign-up and sign-in fields that are not on the profile
  * (`@tokuly/core/profile/rules` has those), as forms check them before
- * sending: the server's (identity `users.rs`), with its reasons as the
- * messages. What only the server knows (a taken address, the minimum age,
- * a password that is too common) stays its answer.
+ * sending, with the server's reasons as the messages. Where identity's
+ * proto has the rule (`buf.validate`: the password's length, the terms), it
+ * is read from there (`proto-rules`); the others copy identity's `users.rs`,
+ * which checks them in code (the address is its own policy, the birthdate
+ * a date). What only the server knows (a taken address, the minimum age, a
+ * password that is too common) stays its answer.
  */
-
-export const PASSWORD_MIN = 8;
-export const PASSWORD_MAX = 256;
 
 /**
  * Whether `text` passes identity's `validate_email`, which is the server's own
@@ -44,13 +46,12 @@ export const emailRule = v.pipe(
   v.check(serverTakesAddress, "EMAIL_INVALID"),
 );
 
-/** A new password: 8–256 characters (code points, as the server counts). */
-export const newPasswordRule = v.pipe(
-  v.string(),
-  v.check((text) => Array.from(text).length >= PASSWORD_MIN, "PASSWORD_TOO_SHORT"),
-  v.check((text) => Array.from(text).length <= PASSWORD_MAX, "PASSWORD_TOO_LONG"),
-);
-
+/**
+ * A new password: its length in code points, as `SignUpRequest.password`'s
+ * proto rules say (`PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`). Reset and
+ * change carry the same rules. Too common a password stays the server's.
+ */
+export const newPasswordRule = protoStringRule(identity.SignUpRequestSchema, "password");
 /** A date of birth as a date field gives it (`YYYY-MM-DD`), and not after `today` (the same form). */
 export function birthdateRule(today: string) {
   return v.pipe(
@@ -61,4 +62,17 @@ export function birthdateRule(today: string) {
   );
 }
 
-export const acceptTermsRule = v.literal(true, "TERMS_REQUIRED");
+/** The terms, which `SignUpRequest.accept_terms` must accept (`TERMS_REQUIRED`). */
+export const acceptTermsRule = protoTrueRule(identity.SignUpRequestSchema, "acceptTerms");
+
+/** A code of an authenticator app: six digits once spaces and the like are dropped (`totp::check`). */
+export const totpCodeRule = v.pipe(
+  v.string(),
+  v.check((text) => text.replace(/\D/g, "").length === 6, "INVALID_TOTP"),
+);
+
+/** A code of the app or a recovery code (`k3f9-x2mq`): the server tells which it is. */
+export const totpOrRecoveryCodeRule = v.pipe(v.string(), v.trim(), v.nonEmpty("INVALID_TOTP"));
+
+/** The current password, asked before a change that could lock the account. */
+export const currentPasswordRule = v.pipe(v.string(), v.nonEmpty("INVALID_CREDENTIALS"));

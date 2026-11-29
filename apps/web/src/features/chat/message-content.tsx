@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { type chat, media } from "@tokuly/api";
-import { readMiniAppLink } from "@tokuly/core/miniapps";
+import { miniAppLinkAlone, readMiniAppLink } from "@tokuly/core/miniapps";
 import { CornerUpRight, MapPin, Play } from "lucide-react";
-import { Suspense, useState } from "react";
+import { type MouseEvent, Suspense, useState } from "react";
 import { onDemand } from "#/components/on-demand";
 import { CommunityLinkCard } from "#/features/community";
 import { EmojiText } from "#/features/emoji";
@@ -25,6 +25,10 @@ const StaticMapPreview = onDemand(() =>
 /** What goes inside a message: its text, pictures, quote, preview… one component per part. */
 
 type Tone = "own" | "other";
+
+/** A click with a modifier key held: the person asked the browser for another tab or window. */
+const withModifier = (event: MouseEvent) =>
+  event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
 /** Message text with links and mentions made tappable. */
 export function MessageText({ message, tone }: { message: chat.Message; tone: Tone }) {
@@ -51,6 +55,9 @@ export function MessageText({ message, tone }: { message: chat.Message; tone: To
                 rel="noreferrer"
                 className="underline decoration-1 underline-offset-2"
                 onClick={(event) => {
+                  // Opened already (inside a deck column, which takes the click first), or meant
+                  // for another tab or window (a modifier key): the browser's.
+                  if (event.defaultPrevented || withModifier(event)) return;
                   // Links into this app stay in this tab.
                   if (resolveTargetPath(token.href)?.type !== "internal") return;
                   event.preventDefault();
@@ -402,6 +409,9 @@ export function LinkPreviewCard({ preview, tone }: { preview: media.LinkPreview;
       className={cn(frame, border)}
       data-testid="link-preview"
       onClick={(event) => {
+        // Opened already (inside a deck column, which takes the click first), or meant for
+        // another tab or window (a modifier key): the browser's.
+        if (event.defaultPrevented || withModifier(event)) return;
         if (resolveTargetPath(preview.url)?.type !== "internal") return;
         event.preventDefault();
         open(preview.url);
@@ -419,6 +429,32 @@ export function LinkPreviewCard({ preview, tone }: { preview: media.LinkPreview;
     return <CommunityLinkCard handle={community} onOpen={open} fallback={link} className="mt-2" />;
   }
   return link;
+}
+
+/**
+ * A text message: its words, and the card of what it links to under them. A
+ * message that is nothing but a mini app's link (sent from the store) is its
+ * card alone; the address shows only when the card cannot (not approved,
+ * taken down).
+ */
+export function TextMessage({ message, tone }: { message: chat.Message; tone: Tone }) {
+  const alone = miniAppLinkAlone(message.text, window.location.origin);
+  if (!alone)
+    return (
+      <>
+        <MessageText message={message} tone={tone} />
+        <MessageLinkCard message={message} tone={tone} />
+      </>
+    );
+  return (
+    <MiniAppLinkCard
+      link={alone}
+      conversationId={message.conversationId}
+      tone={tone}
+      fallback={<MessageText message={message} tone={tone} />}
+      className="mt-0"
+    />
+  );
 }
 
 /**

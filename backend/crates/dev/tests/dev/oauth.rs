@@ -1,6 +1,9 @@
 //! OAuth 2.1 as a client library sees it: the consent RPCs, the token,
 //! revocation and device endpoints, and the errors the RFCs prescribe.
-use tokuly_dev::{DevConfig, secrets};
+use std::time::{Duration, SystemTime};
+
+use oauth_as::store::Storage as _;
+use tokuly_dev::{DevConfig, oauth_store::OAuthStore, secrets};
 use tokuly_proto::{dev::*, identity};
 
 use crate::common::*;
@@ -82,7 +85,8 @@ async fn the_authorization_code_flow_ends_in_a_scoped_token() {
 
     // The code buys a token pair, once.
     let reply = exchange(&ctx, &app, &params["code"], &verifier).await;
-    assert_eq!((reply.status, reply.header("cache-control"), reply.header("pragma")), (200, "no-store", "no-cache"));
+    assert_eq!(reply.status, 200);
+    assert!(reply.header("cache-control").contains("no-store") && reply.header("pragma") == "no-cache");
     let tokens = reply.json();
     assert_eq!(
         (tokens["token_type"].as_str(), tokens["expires_in"].as_i64(), tokens["scope"].as_str()),
@@ -93,13 +97,24 @@ async fn the_authorization_code_flow_ends_in_a_scoped_token() {
         secrets::is(access, secrets::SecretKind::Access)
             && secrets::is(tokens["refresh_token"].as_str().unwrap(), secrets::SecretKind::Refresh)
     );
-    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM dev_oauth_tokens o WHERE to_jsonb(o)::text LIKE '%' || $1 || '%' OR to_jsonb(o)::text LIKE '%' || $2 || '%'")
-        .bind(access)
-        .bind(tokens["refresh_token"].as_str().unwrap())
+    // Neither the token nor the library's credential inside its frame is stored readable.
+    let refresh_token = tokens["refresh_token"].as_str().unwrap();
+    for needle in [
+        access,
+        secrets::unwrap(secrets::SecretKind::Access, access).unwrap(),
+        refresh_token,
+        secrets::unwrap(secrets::SecretKind::Refresh, refresh_token).unwrap(),
+    ] {
+        let stored: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM dev_oauth_access_tokens o WHERE to_jsonb(o)::text LIKE '%' || $1 || '%')
+                  + (SELECT count(*) FROM dev_oauth_refresh_tokens o WHERE to_jsonb(o)::text LIKE '%' || $1 || '%')",
+        )
+        .bind(needle)
         .fetch_one(&ctx.app.core.db)
         .await
         .unwrap();
-    assert_eq!(stored, 0, "tokens are stored hashed");
+        assert_eq!(stored, 0, "tokens are stored hashed and sealed");
+    }
 
     // The access token is the user, limited to what was granted, and knows its application.
     let caller = with_token(&user, access);
@@ -244,7 +259,8 @@ async fn other_defects_are_reported_to_the_application_by_redirect() {
     let good = authorization_request(&app, "identity:read", &challenge);
     for (request, error) in [
         (AuthorizationRequest { response_type: "token".into(), ..good.clone() }, "unsupported_response_type"),
-        (AuthorizationRequest { response_type: String::new(), ..good.clone() }, "unsupported_response_type"),
+        // A missing parameter is a malformed request (RFC 6749 section 4.1.2.1).
+        (AuthorizationRequest { response_type: String::new(), ..good.clone() }, "invalid_request"),
         // PKCE is required of every client, and only S256.
         (AuthorizationRequest { code_challenge: String::new(), ..good.clone() }, "invalid_request"),
         (AuthorizationRequest { code_challenge_method: "plain".into(), ..good.clone() }, "invalid_request"),
@@ -309,6 +325,10 @@ async fn a_code_is_bound_to_its_verifier_client_and_single_use() {
         let (ctx, app) = (&ctx, &app);
         async move {
             let mut params = vec![("grant_type", "authorization_code".to_owned()), ("code", code)];
+            // The redirect URI the request named, unless the case sends its own.
+            if !extra.iter().any(|(name, _)| *name == "redirect_uri") {
+                params.push(("redirect_uri", REDIRECT_URI.to_owned()));
+            }
             params.extend(extra);
             let borrowed: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
             ctx.form("/oauth/token", app.basic(), &borrowed).await
@@ -316,19 +336,21 @@ async fn a_code_is_bound_to_its_verifier_client_and_single_use() {
     };
     let error = |reply: HttpReply| (reply.status, reply.error());
 
-    // The wrong verifier, and then even the right one: the code is spent by the first try.
+    // The wrong verifier buys nothing; the code stays its verifier's (256 bits nobody guesses),
+    // so the client that holds it still redeems it, once.
     let (code, verifier) = authorize(&ctx, &user, &app, "identity:read").await;
     let (wrong, _) = pkce();
     assert_eq!(error(token(code.clone(), vec![("code_verifier", wrong)]).await), (400, "invalid_grant".to_owned()));
+    assert_eq!(token(code.clone(), vec![("code_verifier", verifier.clone())]).await.status, 200);
     assert_eq!(error(token(code, vec![("code_verifier", verifier)]).await), (400, "invalid_grant".to_owned()));
 
     // No verifier at all, or one that is not a verifier.
     let (code, _) = authorize(&ctx, &user, &app, "identity:read").await;
-    assert_eq!(error(token(code, vec![]).await), (400, "invalid_request".to_owned()));
+    assert_eq!(error(token(code, vec![]).await), (400, "invalid_grant".to_owned()), "the challenge is not met");
     let (code, _) = authorize(&ctx, &user, &app, "identity:read").await;
     assert_eq!(
         error(token(code, vec![("code_verifier", "short".to_owned())]).await),
-        (400, "invalid_request".to_owned())
+        (400, "invalid_grant".to_owned())
     );
 
     // A redirect_uri, when sent, must be the one the code went to.
@@ -363,7 +385,7 @@ async fn a_code_is_bound_to_its_verifier_client_and_single_use() {
     let access = first["access_token"].as_str().unwrap().to_owned();
     assert!(whoami(&ctx, &with_token(&user, &access)).await.is_ok());
     assert_eq!(error(exchange(&ctx, &app, &code, &verifier).await), (400, "invalid_grant".to_owned()));
-    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_REVOKED");
+    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_INVALID");
     assert_eq!(
         error(refresh(&ctx, &app, first["refresh_token"].as_str().unwrap()).await),
         (400, "invalid_grant".to_owned())
@@ -385,6 +407,7 @@ async fn clients_authenticate_at_the_token_endpoint() {
             ("grant_type", "authorization_code".to_owned()),
             ("code", code.to_owned()),
             ("code_verifier", verifier.to_owned()),
+            ("redirect_uri", REDIRECT_URI.to_owned()),
         ]
     };
     let send = |basic: Option<(String, String)>, params: Vec<(&'static str, String)>| {
@@ -402,15 +425,17 @@ async fn clients_authenticate_at_the_token_endpoint() {
             .await;
     assert_eq!(
         (wrong.status, wrong.error().as_str(), wrong.header("www-authenticate")),
-        (401, "invalid_client", r#"Basic realm="tokuly""#)
+        // The realm is the issuer.
+        (401, "invalid_client", r#"Basic realm="http://localhost:8080/api""#)
     );
     // No credentials at all for a confidential client; an unknown client.
     let mut bare = grant(&code, &verifier);
     bare.push(("client_id", app.id.clone()));
     let unauthenticated = send(None, bare.clone()).await;
+    // No authentication was attempted, so there is no scheme to answer: 400 (RFC 6749 section 5.2).
     assert_eq!(
         (unauthenticated.status, unauthenticated.error().as_str(), unauthenticated.header("www-authenticate")),
-        (401, "invalid_client", "")
+        (400, "invalid_client", "")
     );
     assert_eq!(send(None, grant(&code, &verifier)).await.error(), "invalid_client");
     assert_eq!(
@@ -424,10 +449,14 @@ async fn clients_authenticate_at_the_token_endpoint() {
     let mut repeated = grant(&code, &verifier);
     repeated.push(("code", code.clone()));
     assert_eq!(send(Some((app.id.clone(), app.secret.clone())), repeated).await.error(), "invalid_request");
-    // Grants that do not exist here.
-    for grant_type in ["password", "client_credentials", "implicit"] {
+    // Grants that do not exist here, and one no application is registered for.
+    for (grant_type, error) in [
+        ("password", "unsupported_grant_type"),
+        ("implicit", "unsupported_grant_type"),
+        ("client_credentials", "unauthorized_client"),
+    ] {
         let reply = send(Some((app.id.clone(), app.secret.clone())), vec![("grant_type", grant_type.to_owned())]).await;
-        assert_eq!((reply.status, reply.error().as_str()), (400, "unsupported_grant_type"), "{grant_type}");
+        assert_eq!((reply.status, reply.error().as_str()), (400, error), "{grant_type}");
     }
     assert_eq!(send(Some((app.id.clone(), app.secret.clone())), vec![]).await.error(), "invalid_request");
     // None of the failed attempts spent the code: the secret in the body works too.
@@ -493,7 +522,7 @@ async fn refresh_tokens_rotate_and_a_replayed_one_revokes_the_family() {
     let replayed = refresh(&ctx, &app, &first_refresh).await;
     assert_eq!((replayed.status, replayed.error().as_str()), (400, "invalid_grant"));
     for access in [&first_access, &second_access, &third_access] {
-        assert_eq!(whoami(&ctx, &with_token(&user, access)).await.unwrap_err().reason, "TOKEN_REVOKED");
+        assert_eq!(whoami(&ctx, &with_token(&user, access)).await.unwrap_err().reason, "TOKEN_INVALID");
     }
     let latest = refresh(&ctx, &app, narrowed["refresh_token"].as_str().unwrap()).await;
     assert_eq!(latest.error(), "invalid_grant", "the newest refresh token of the family is dead too");
@@ -514,27 +543,24 @@ async fn an_access_token_expires_but_its_refresh_token_renews_it() {
     let (dana, user) = (ctx.app.user("dana").await, ctx.app.user("user").await);
     let app = create_app(&ctx, &dana, &["identity:read"], CONFIDENTIAL).await;
     let (access, refresh_token) = obtain_tokens(&ctx, &user, &app, "identity:read").await;
-    // Only this user's tokens: the database is shared with the other tests.
-    let mine = "WHERE authorization_id IN (SELECT id FROM dev_authorizations WHERE user_id = $1)";
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE dev_oauth_tokens SET access_expires_at = now() - interval '1 second' {mine}"
-    )))
-    .bind(user.id)
-    .execute(&ctx.app.core.db)
-    .await
-    .unwrap();
+    let store = OAuthStore::new(ctx.app.core.db.clone(), ctx.app.core.keys.clone());
+    let past = SystemTime::now() - Duration::from_secs(1);
+    // The access token's hour passes.
+    let credential = secrets::unwrap(secrets::SecretKind::Access, &access).unwrap();
+    let mut record = (*store.get_token(credential).await.unwrap().unwrap()).clone();
+    record.expires_at = past;
+    store.delete_token(credential).await.unwrap();
+    assert!(store.put_token(record).await.unwrap().is_applied());
     assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_EXPIRED");
     let renewed = refresh(&ctx, &app, &refresh_token).await.json();
     assert!(whoami(&ctx, &with_token(&user, renewed["access_token"].as_str().unwrap())).await.is_ok());
     // A refresh token past its own lifetime is no good either.
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE dev_oauth_tokens SET refresh_expires_at = now() - interval '1 second' {mine}"
-    )))
-    .bind(user.id)
-    .execute(&ctx.app.core.db)
-    .await
-    .unwrap();
-    assert_eq!(refresh(&ctx, &app, renewed["refresh_token"].as_str().unwrap()).await.error(), "invalid_grant");
+    let renewed_refresh = renewed["refresh_token"].as_str().unwrap();
+    let credential = secrets::unwrap(secrets::SecretKind::Refresh, renewed_refresh).unwrap();
+    let mut record = store.take_refresh_token(credential).await.unwrap().unwrap();
+    record.expires_at = Some(past);
+    assert!(store.put_refresh_token(record).await.unwrap().is_applied());
+    assert_eq!(refresh(&ctx, &app, renewed_refresh).await.error(), "invalid_grant");
 }
 
 #[tokio::test]
@@ -563,13 +589,13 @@ async fn tokens_are_revoked_at_the_revocation_endpoint() {
         .form("/oauth/revoke", app.basic(), &[("token", &refresh_token), ("token_type_hint", "refresh_token")])
         .await;
     assert_eq!(revoked.status, 200);
-    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_REVOKED");
+    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_INVALID");
     assert_eq!(refresh(&ctx, &app, &refresh_token).await.error(), "invalid_grant");
 
     // Revoking an access token.
     let (access, _) = obtain_tokens(&ctx, &user, &app, "identity:read").await;
     assert_eq!(ctx.form("/oauth/revoke", app.basic(), &[("token", &access)]).await.status, 200);
-    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_REVOKED");
+    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_INVALID");
 }
 
 #[tokio::test]
@@ -621,7 +647,11 @@ async fn a_user_lists_and_withdraws_what_applications_may_do() {
         )
         .await
         .unwrap();
-    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_INVALID");
+    assert_eq!(
+        whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason,
+        "TOKEN_INVALID",
+        "withdrawn: its tokens are gone"
+    );
     assert_eq!(refresh(&ctx, &app, &refresh_token).await.error(), "invalid_grant");
     let listed: ListAuthorizedAppsResponse = ctx
         .app
@@ -723,7 +753,11 @@ async fn a_deleted_or_disabled_application_stops_working_everywhere() {
         )
         .await
         .unwrap();
-    assert_eq!(whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason, "TOKEN_INVALID");
+    assert_eq!(
+        whoami(&ctx, &with_token(&user, &access)).await.unwrap_err().reason,
+        "TOKEN_INVALID",
+        "deleted with the application"
+    );
 }
 
 #[tokio::test]
@@ -821,8 +855,8 @@ async fn the_device_flow_lets_a_cli_in_once_its_user_agrees() {
     assert_eq!(tokens["scope"], "identity:read");
     let me = whoami(&ctx, &with_token(&user, tokens["access_token"].as_str().unwrap())).await.unwrap();
     assert_eq!(me.user.as_option().unwrap().id, user.id.to_string());
-    // The device code is spent.
-    assert_eq!(poll().await.error(), "expired_token");
+    // The device code is spent: a code that is no longer there.
+    assert_eq!(poll().await.error(), "invalid_grant");
     // And the CLI can refresh without a secret.
     let renewed = ctx
         .form(
@@ -841,7 +875,7 @@ async fn the_device_flow_lets_a_cli_in_once_its_user_agrees() {
 #[tokio::test]
 async fn the_device_flow_reports_denial_impatience_and_bad_requests() {
     let ctx = start().await;
-    let (dana, user) = (ctx.app.user("dana").await, ctx.app.user("user").await);
+    let dana = ctx.app.user("dana").await;
     let cli = create_cli(&ctx, &dana, &["identity:read"]).await;
     let other = create_cli(&ctx, &dana, &["identity:read"]).await;
     // An application that did not ask for the device flow at registration does not get it.
@@ -875,37 +909,55 @@ async fn the_device_flow_reports_denial_impatience_and_bad_requests() {
     );
     assert_eq!(ctx.form("/oauth/device_authorization", None, &[]).await.error(), "invalid_client");
 
-    // Polling faster than the interval (5 s by default) is told to slow down, and the interval grows.
+    // Polling faster than the interval (5 s by default) is told to slow down.
     let device = start_device("").await.json();
     let device_code = device["device_code"].as_str().unwrap().to_owned();
     assert_eq!(device["interval"], 5);
     assert_eq!(poll(cli.id.clone(), device_code.clone()).await.error(), "authorization_pending");
     let hasty = poll(cli.id.clone(), device_code.clone()).await;
     assert_eq!((hasty.status, hasty.error().as_str()), (400, "slow_down"));
-    assert!(hasty.json()["error_description"].as_str().unwrap().contains("10 seconds"));
     // Another client cannot poll it, and is told what it would be told about a code that never existed.
     let foreign = poll(other.id.clone(), device_code.clone()).await;
     let unknown = poll(other.id.clone(), secrets::generate(secrets::SecretKind::Device)).await;
-    assert_eq!((foreign.status, foreign.json()), (unknown.status, unknown.json()));
-    assert_eq!(foreign.error(), "expired_token");
+    assert_eq!((foreign.status, foreign.error()), (unknown.status, unknown.error()));
+    assert_eq!(foreign.error(), "invalid_grant");
+    // Codes that never existed, and a string that is not one.
+    assert_eq!(poll(cli.id.clone(), secrets::generate(secrets::SecretKind::Device)).await.error(), "invalid_grant");
+    assert_eq!(poll(cli.id.clone(), "garbage".to_owned()).await.error(), "invalid_grant");
 
-    // The user says no.
+    // The user says no (on a server without a pause between polls, so that the test need not wait).
+    let quick = start_with(DevConfig { device_poll_seconds: 0, ..config() }).await;
+    let (dana, user) = (quick.app.user("dana").await, quick.app.user("user").await);
+    let cli = create_cli(&quick, &dana, &["identity:read"]).await;
+    let device = quick.form("/oauth/device_authorization", None, &[("client_id", &cli.id)]).await.json();
+    let device_code = device["device_code"].as_str().unwrap().to_owned();
     let deny = DenyDeviceRequest { user_code: device["user_code"].as_str().unwrap().to_owned(), ..Default::default() };
-    ctx.app
+    quick
+        .app
         .call::<_, DenyDeviceResponse>(&format!("{AUTHORIZATION_SERVICE}/DenyDevice"), Some(&user), &deny)
         .await
         .unwrap();
-    // The device still has to respect the interval before it learns of it;
-    // the test lets that time pass by removing the marker.
-    let key_hash = ctx.app.core.keys.token_hash(&device_code);
-    ctx.app.core.cache.del(&format!("dev:oauth:device-wait:{key_hash}")).await.unwrap();
-    let denied = poll(cli.id.clone(), device_code.clone()).await;
+    let quick_poll = || {
+        let (quick, cli, device_code) = (&quick, &cli, device_code.clone());
+        async move {
+            quick
+                .form(
+                    "/oauth/token",
+                    None,
+                    &[
+                        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                        ("device_code", &device_code),
+                        ("client_id", &cli.id),
+                    ],
+                )
+                .await
+        }
+    };
+    let denied = quick_poll().await;
     assert_eq!((denied.status, denied.error().as_str()), (400, "access_denied"));
-    assert_eq!(poll(cli.id.clone(), device_code).await.error(), "expired_token");
-    // Codes that never existed.
-    assert_eq!(poll(cli.id.clone(), secrets::generate(secrets::SecretKind::Device)).await.error(), "expired_token");
-    assert_eq!(poll(cli.id.clone(), "garbage".to_owned()).await.error(), "expired_token");
-    let listed: ListAuthorizedAppsResponse = ctx
+    // The answer is given once: after that the code is spent, and nothing is ever collected.
+    assert_eq!(quick_poll().await.error(), "invalid_grant");
+    let listed: ListAuthorizedAppsResponse = quick
         .app
         .call(
             &format!("{AUTHORIZATION_SERVICE}/ListAuthorizedApps"),
@@ -938,4 +990,64 @@ async fn clients_configure_themselves_from_the_metadata_document() {
     // The token endpoint only speaks forms, and only POST.
     let not_a_form = ctx.get("/oauth/token").await;
     assert_eq!(not_a_form.status, 405);
+}
+
+#[tokio::test]
+async fn what_a_revoked_session_approved_buys_nothing() {
+    let ctx = start_with(DevConfig { device_poll_seconds: 0, ..config() }).await;
+    let dana = ctx.app.user("dana").await;
+    let app = create_app(&ctx, &dana, &["identity:read"], CONFIDENTIAL).await;
+    let cli = create_cli(&ctx, &dana, &["identity:read"]).await;
+
+    // A code approved in a session that is signed out before the application redeems it.
+    let user = ctx.app.user("user").await;
+    let (code, verifier) = authorize(&ctx, &user, &app, "identity:read").await;
+    ctx.app.core.tokens.revoke(user.session_id).await;
+    assert_eq!(exchange(&ctx, &app, &code, &verifier).await.error(), "invalid_grant");
+
+    // A device approved in a session that is signed out before the device collects.
+    let other = ctx.app.user("other").await;
+    let device = ctx.form("/oauth/device_authorization", None, &[("client_id", &cli.id)]).await.json();
+    let approve =
+        ApproveDeviceRequest { user_code: device["user_code"].as_str().unwrap().to_owned(), ..Default::default() };
+    ctx.app
+        .call::<_, ApproveDeviceResponse>(&format!("{AUTHORIZATION_SERVICE}/ApproveDevice"), Some(&other), &approve)
+        .await
+        .unwrap();
+    ctx.app.core.tokens.revoke(other.session_id).await;
+    let poll = || async {
+        ctx.form(
+            "/oauth/token",
+            None,
+            &[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("device_code", device["device_code"].as_str().unwrap()),
+                ("client_id", &cli.id),
+            ],
+        )
+        .await
+    };
+    assert_eq!(poll().await.error(), "expired_token");
+    assert_eq!(poll().await.error(), "invalid_grant", "and the device code is spent");
+}
+
+#[tokio::test]
+async fn a_suspended_account_cannot_renew_its_tokens() {
+    let ctx = start().await;
+    let (dana, user) = (ctx.app.user("dana").await, ctx.app.user("user").await);
+    let app = create_app(&ctx, &dana, &["identity:read"], CONFIDENTIAL).await;
+    let (_, refresh_token) = obtain_tokens(&ctx, &user, &app, "identity:read").await;
+    sqlx::query("UPDATE users SET banned_at = now() WHERE id = $1")
+        .bind(user.id)
+        .execute(&ctx.app.core.db)
+        .await
+        .unwrap();
+    assert_eq!(refresh(&ctx, &app, &refresh_token).await.error(), "invalid_grant");
+    // The suspension ends: what was not revoked works again.
+    sqlx::query("UPDATE users SET banned_at = NULL WHERE id = $1")
+        .bind(user.id)
+        .execute(&ctx.app.core.db)
+        .await
+        .unwrap();
+    assert_eq!(refresh(&ctx, &app, &refresh_token).await.status, 200, "the refusal did not spend it");
 }

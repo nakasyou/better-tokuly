@@ -6,7 +6,7 @@ use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
 use tokuly_core::prelude::*;
 use tokuly_proto::dev::*;
 
-use crate::{Dev, scopes};
+use crate::{Dev, oauth::scopes_of, scopes};
 
 const MAX_PAGE_SIZE: i64 = 100;
 /// The window of the consent limits below.
@@ -57,11 +57,12 @@ impl AuthorizationService for Dev {
             let checked = self
                 .check_authorization_request(&authorization_request(request.to_owned_message().request.as_option())?)
                 .await?;
-            let result = match checked.outcome() {
-                Ok((scopes, _)) => get_consent_response::Result::from(
-                    self.consent(&checked.app, scopes, user_id, Some(&checked.redirect_uri)).await?,
+            let result = match checked.validated() {
+                Ok(validated) => get_consent_response::Result::from(
+                    self.consent(&checked.app, &scopes_of(&validated.scope), user_id, Some(&validated.redirect_uri))
+                        .await?,
                 ),
-                Err(error) => get_consent_response::Result::RedirectUrl(checked.error_redirect(error)),
+                Err(redirect) => get_consent_response::Result::RedirectUrl(redirect.location()),
             };
             ok(GetConsentResponse { result: Some(result), ..Default::default() })
         })

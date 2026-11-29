@@ -94,15 +94,7 @@ fn is_handle(handle: &str) -> bool {
 /// lowercased, and katakana read as hiragana, so `バカ`, `ﾊﾞｶ` and `ばか` are
 /// the same word.
 pub fn fold(input: &str) -> String {
-    input
-        .nfkc()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            // Katakana ァ..ヶ sit exactly 0x60 above hiragana ぁ..ゖ.
-            'ァ'..='ヶ' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
-            other => other,
-        })
-        .collect()
+    tokuly_core::text::fold(input)
 }
 
 /// [`fold`] with everything that is not a letter or a digit removed, so

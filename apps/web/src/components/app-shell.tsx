@@ -47,6 +47,8 @@ const PRIMARY: {
 ];
 
 const PRIMARY_PATHS = PRIMARY.map((item) => item.to);
+/** The map's code is about 1 MB: fetched ahead only where data is likely free. */
+const HEAVY_PATHS = ["/map"];
 
 /**
  * The signed-in frame: a rail on wide screens, a floating tab bar on phones.
@@ -59,7 +61,7 @@ const PRIMARY_PATHS = PRIMARY.map((item) => item.to);
 export function AppShell({ children }: { children: ReactNode }) {
   const current = useRouterState({ select: (state) => primaryNavOf(state.location.pathname) });
   // The tabs are a tap away: their code is there before the first tap.
-  usePreloadWhenIdle(PRIMARY_PATHS);
+  usePreloadWhenIdle(PRIMARY_PATHS, HEAVY_PATHS);
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-bg">
       <Rail current={current} />

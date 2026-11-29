@@ -107,6 +107,11 @@ meilisearch-sdk = "0.33"
 # ── auth & crypto ──
 argon2 = "0.6"
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+# LiveKit's server SDK: access tokens, webhooks, the room service (and its protocol types).
+livekit-api = { version = "0.11", default-features = false, features = ["access-token", "webhooks", "services"] }
+livekit-protocol = "0.9"
+# Protobuf messages (the LiveKit room service stub in the chat tests).
+prost = "0.14"
 ed25519-dalek = { version = "3", features = ["pkcs8", "pem"] }
 webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "conditional-ui"] }
 totp-rs = { version = "6", features = ["otpauth", "gen_secret"] }
@@ -159,9 +164,13 @@ actpub-httpsig = "0.2"
 httpdate = "1"
 # WebFinger (RFC 7033) for federation; MIT OR Apache-2.0.
 webfinger-rs = { version = "0.1", features = ["axum"] }
+# The Public Suffix List, compiled in and regenerated with each release; MIT OR Apache-2.0.
+psl = "2"
 # NodeInfo 2.x documents (schema and discovery types only, no HTTP client).
 actpub-nodeinfo = { version = "0.2", default-features = false }
 unicode-normalization = "0.1"
+# Katakana read as hiragana (a port of wanakana, which the apps use).
+wana_kana = { version = "5", default-features = false }
 # BCP 47 language tags (ICU4X); already in the tree through url.
 icu_locale_core = { version = "2.4", features = ["alloc"] }
 # Links in plain text.

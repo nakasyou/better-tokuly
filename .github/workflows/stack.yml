@@ -33,11 +33,13 @@ on:
       - .github/workflows/stack.yml
       - .github/workflows/images.yml
 
-# A newer push replaces the run of the same branch, on main too: only the newest commit's
-# result matters before a release (docs/agents/rules.md), and the runners stay free.
+# One run per branch at a time. On main the running one finishes and only the newest push
+# waits (the ones between are dropped): merges come faster than a run takes, and a run that is
+# always cancelled never publishes `edge`. Elsewhere (a manual run on a branch) a newer run
+# replaces it.
 concurrency:
   group: stack-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Nothing for the workflow; the images job says what it needs.
 permissions: {}
@@ -47,6 +49,6 @@ jobs:
     permissions:
       contents: read # check out the source
       packages: write # publish the images that passed (edge) and the build caches
-    uses: ./.github/workflows/images.yml
+    uses: $/.github/workflows/images.yml
     with:
       tags: ${{ github.ref_name == 'main' && 'edge' || '' }}

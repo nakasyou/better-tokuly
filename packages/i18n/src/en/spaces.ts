@@ -46,7 +46,6 @@ export default {
     tags: "Tags",
     tagsPlaceholder: "#chat #games",
     tagsHint: "Separate with spaces (up to {{count}})",
-    tooManyTags: "Up to {{count}} tags",
     audience: "Who can come in?",
     audienceHint: {
       public: "Anyone can find it and come in",

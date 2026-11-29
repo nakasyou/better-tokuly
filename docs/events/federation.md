@@ -38,8 +38,8 @@ Through `outbound::notify`, in the notes category, subject the note
 |---|---|---|
 | `note.remote_like` | the note's author | an account elsewhere liked it (gathered per note) |
 | `note.remote_boost` | the note's author | an account elsewhere boosted it (gathered per note) |
-| `note.remote_reply` | the note's author | an account elsewhere replied publicly (quoted, 100 characters) |
-| `note.remote_mention` | the account | a public post elsewhere mentioned it (quoted) |
+| `note.remote_reply` | the note's author | an account elsewhere replied publicly (quoted, 100 characters; behind a content warning, the warning is quoted instead) |
+| `note.remote_mention` | the account | a public post elsewhere mentioned it (quoted, as a reply) |
 
 Likes and boosts open the note; a reply or mention opens its author's
 profile here (`/fediverse/@name@host`), where they can be blocked and their

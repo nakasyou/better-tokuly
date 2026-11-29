@@ -18,19 +18,6 @@ export function parseCoins(text: string): bigint | undefined {
   return /^\d{1,15}$/.test(digits) ? BigInt(digits) : undefined;
 }
 
-export type PayoutProblem = "belowMinimum" | "aboveAvailable";
-
-/** Why a payout of `coins` cannot be requested, or `null` when it can. */
-export function payoutProblem(
-  coins: bigint,
-  available: bigint,
-  minCoins: bigint,
-): PayoutProblem | null {
-  if (coins > available) return "aboveAvailable";
-  if (coins < minCoins || coins <= 0n) return "belowMinimum";
-  return null;
-}
-
 /** Where a purchase stands, as the next thing the buyer can do about it. */
 export type CheckoutStep =
   /** Paid; the coins are in the wallet. */

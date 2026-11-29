@@ -8,6 +8,7 @@
   "sideEffects": false,
   "exports": {
     "./format": "./src/format/index.ts",
+    "./text/fold": "./src/text/fold.ts",
     "./format/bytes": "./src/format/bytes.ts",
     "./errors": "./src/errors/index.ts",
     "./engagement": "./src/engagement/index.ts",
@@ -52,6 +53,7 @@
     "./wallet": "./src/wallet/index.ts",
     "./*/keys": "./src/*/keys.ts",
     "./*/rules": "./src/*/rules.ts",
+    "./proto-rules": "./src/proto-rules.ts",
     "./*/forget": "./src/*/forget.ts",
     "./server": "./src/server/index.ts"
   },
@@ -80,7 +82,8 @@
     "linkifyjs": "4.4.0",
     "pretty-bytes": "7.2.0",
     "supercluster": "9.1.0",
-    "valibot": "catalog:"
+    "valibot": "catalog:",
+    "wanakana": "5.3.1"
   },
   "devDependencies": {
     "@types/culori": "^4.0.1",

@@ -1,18 +1,24 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { errorReason, type identity } from "@tokuly/api";
+import { useStore } from "@tanstack/react-form";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { identity } from "@tokuly/api";
+import {
+  currentPasswordRule,
+  totpCodeRule,
+  totpOrRecoveryCodeRule,
+} from "@tokuly/core/session/rules";
 import { Copy, Download, ShieldCheck, ShieldOff } from "lucide-react";
 import QRCode from "qrcode";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import { Dialog } from "#/components/ui/dialog";
-import { TextField } from "#/components/ui/field";
+import { FormError, refuseFields, useAppForm } from "#/components/ui/form";
 import { Skeleton } from "#/components/ui/page";
 import { accountClient } from "#/lib/api";
 import { cn } from "#/lib/cn";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
-import { PasswordField } from "../account/password-field";
+import { FormPasswordField } from "../account/password-field";
 import { keys, refreshMe } from "../data";
 import { Group, StateChip } from "../shell/settings-page";
 
@@ -61,18 +67,17 @@ export function TotpCard({ me }: { me: identity.Me }) {
   );
 }
 
+/** Which field a refusal of the server belongs under. */
+const FIELD_OF_REASON = { INVALID_TOTP: "code", INVALID_CREDENTIALS: "password" } as const;
+
 /** Keeps a code field to what a code can be: digits, optionally spaced. */
 const digitsOnly = (value: string) => value.replace(/[^\d\s]/g, "").slice(0, 7);
 
 function TotpSetupDialog({ me, onClose }: { me: identity.Me; onClose(): void }) {
   const { t } = useTranslation(["settings", "common"]);
   const queryClient = useQueryClient();
-  const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState<string | null>(null);
-  // Turning this on takes the password, so a session alone cannot lock the account.
-  const [password, setPassword] = useState("");
-  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [error, setError] = useState<string>();
 
   // Starting the setup creates the secret; it stays valid for ten minutes.
   const setup = useQuery({
@@ -93,26 +98,26 @@ function TotpSetupDialog({ me, onClose }: { me: identity.Me; onClose(): void }) 
     refetchOnReconnect: false,
   });
 
-  const enable = useMutation({
-    mutationFn: () => accountClient().enableTotp({ code, currentPassword: password }),
-    onSuccess: async (response) => {
-      setRecoveryCodes(response.recoveryCodes);
-      void queryClient.invalidateQueries({ queryKey: keys.securityEvents });
-      await refreshMe().catch(() => {});
-    },
-    onError: (error) => {
-      if (errorReason(error) === "INVALID_CREDENTIALS")
-        setPasswordError(t("settings:account.password.wrongCurrent"));
-      else setCodeError(errorMessage(error, { namespace: "settings" }));
+  // Turning this on takes the password, so a session alone cannot lock the account.
+  const form = useAppForm({
+    defaultValues: { code: "", password: "" },
+    onSubmit: async ({ value, formApi }) => {
+      setError(undefined);
+      try {
+        const response = await accountClient().enableTotp({
+          code: value.code,
+          currentPassword: value.password,
+        });
+        setRecoveryCodes(response.recoveryCodes);
+        void queryClient.invalidateQueries({ queryKey: keys.securityEvents });
+        await refreshMe().catch(() => {});
+      } catch (refusal) {
+        setError(refuseFields(formApi, refusal, FIELD_OF_REASON, "settings"));
+      }
     },
   });
+  const enabling = useStore(form.store, (state) => state.isSubmitting);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setCodeError(null);
-    setPasswordError(null);
-    enable.mutate();
-  };
   const copySecret = async () => {
     if (!setup.data) return;
     await navigator.clipboard.writeText(setup.data.secret);
@@ -124,7 +129,7 @@ function TotpSetupDialog({ me, onClose }: { me: identity.Me; onClose(): void }) 
   return (
     <Dialog
       open
-      onOpenChange={(open) => !open && !enable.isPending && onClose()}
+      onOpenChange={(open) => !open && !enabling && onClose()}
       title={t("settings:security.totp.setupTitle")}
       description={t("settings:security.totp.setupLead")}
     >
@@ -138,77 +143,81 @@ function TotpSetupDialog({ me, onClose }: { me: identity.Me; onClose(): void }) 
           </Button>
         </div>
       ) : (
-        <form onSubmit={submit} className="flex flex-col gap-5">
-          <div>
-            <p className="px-1 pb-2 text-sm font-black">{t("settings:security.totp.step1")}</p>
-            <div className="sticker mx-auto grid size-52 place-items-center rounded-3xl bg-white p-3">
-              {setup.data ? (
-                <img
-                  src={setup.data.qr}
-                  alt={t("settings:security.totp.qrAlt")}
-                  className="size-full"
-                />
-              ) : (
-                <Skeleton className="size-full" />
-              )}
-            </div>
-            <p className="mt-4 px-1 text-sm text-ink-soft">{t("settings:security.totp.manual")}</p>
-            <div className="mt-1.5 flex items-center gap-2 rounded-2xl bg-surface-2 py-1.5 pr-1.5 pl-4">
-              {setup.data ? (
-                <code
-                  data-testid="totp-secret"
-                  className="min-w-0 flex-1 break-all font-mono text-sm font-bold tracking-wider"
+        <form.AppForm>
+          <form.Form className="flex flex-col gap-5">
+            <div>
+              <p className="px-1 pb-2 text-sm font-black">{t("settings:security.totp.step1")}</p>
+              <div className="sticker mx-auto grid size-52 place-items-center rounded-3xl bg-white p-3">
+                {setup.data ? (
+                  <img
+                    src={setup.data.qr}
+                    alt={t("settings:security.totp.qrAlt")}
+                    className="size-full"
+                  />
+                ) : (
+                  <Skeleton className="size-full" />
+                )}
+              </div>
+              <p className="mt-4 px-1 text-sm text-ink-soft">
+                {t("settings:security.totp.manual")}
+              </p>
+              <div className="mt-1.5 flex items-center gap-2 rounded-2xl bg-surface-2 py-1.5 pr-1.5 pl-4">
+                {setup.data ? (
+                  <code
+                    data-testid="totp-secret"
+                    className="min-w-0 flex-1 break-all font-mono text-sm font-bold tracking-wider"
+                  >
+                    {setup.data.secret}
+                  </code>
+                ) : (
+                  <Skeleton className="h-5 flex-1" />
+                )}
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t("settings:security.totp.copySecret")}
+                  onClick={copySecret}
+                  disabled={!setup.data}
                 >
-                  {setup.data.secret}
-                </code>
-              ) : (
-                <Skeleton className="h-5 flex-1" />
-              )}
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={t("settings:security.totp.copySecret")}
-                onClick={copySecret}
-                disabled={!setup.data}
-              >
-                <Copy className="size-4" />
-              </Button>
+                  <Copy className="size-4" />
+                </Button>
+              </div>
             </div>
-          </div>
-          <TextField
-            label={t("settings:security.totp.step2")}
-            hint={t("settings:security.totp.codeHint")}
-            value={code}
-            onChange={(event) => setCode(digitsOnly(event.target.value))}
-            error={codeError ?? undefined}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="123456"
-            required
-          />
-          {me.hasPassword && (
-            <PasswordField
-              label={t("settings:account.password.current")}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              error={passwordError ?? undefined}
-              autoComplete="current-password"
-              required
-            />
-          )}
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={onClose} disabled={enable.isPending}>
-              {t("common:actions.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              loading={enable.isPending}
-              disabled={!setup.data || code.replace(/\s/g, "").length !== 6}
-            >
-              {t("settings:security.totp.confirm")}
-            </Button>
-          </div>
-        </form>
+            <form.AppField name="code" validators={{ onChange: totpCodeRule }}>
+              {(field) => (
+                <field.TextField
+                  namespace="settings"
+                  input={digitsOnly}
+                  label={t("settings:security.totp.step2")}
+                  hint={t("settings:security.totp.codeHint")}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                />
+              )}
+            </form.AppField>
+            {me.hasPassword && (
+              <form.AppField name="password" validators={{ onChange: currentPasswordRule }}>
+                {() => (
+                  <FormPasswordField
+                    namespace="settings"
+                    label={t("settings:account.password.current")}
+                    autoComplete="current-password"
+                  />
+                )}
+              </form.AppField>
+            )}
+            <FormError error={error} />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={onClose} disabled={enabling}>
+                {t("common:actions.cancel")}
+              </Button>
+              <form.SubmitButton disabled={!setup.data}>
+                {t("settings:security.totp.confirm")}
+              </form.SubmitButton>
+            </div>
+          </form.Form>
+        </form.AppForm>
       )}
     </Dialog>
   );
@@ -273,55 +282,57 @@ function RecoveryCodesDialog({ codes, onClose }: { codes: string[]; onClose(): v
 function TotpDisableDialog({ onClose }: { onClose(): void }) {
   const { t } = useTranslation(["settings", "common"]);
   const queryClient = useQueryClient();
-  const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState<string | null>(null);
-
-  const disable = useMutation({
-    mutationFn: () => accountClient().disableTotp({ code: code.trim() }),
-    onSuccess: async () => {
-      toast.success(t("settings:security.totp.disabled"));
-      void queryClient.invalidateQueries({ queryKey: keys.securityEvents });
-      await refreshMe().catch(() => {});
-      onClose();
+  const [error, setError] = useState<string>();
+  const form = useAppForm({
+    defaultValues: { code: "" },
+    onSubmit: async ({ value, formApi }) => {
+      setError(undefined);
+      try {
+        await accountClient().disableTotp({ code: value.code.trim() });
+        toast.success(t("settings:security.totp.disabled"));
+        void queryClient.invalidateQueries({ queryKey: keys.securityEvents });
+        await refreshMe().catch(() => {});
+        onClose();
+      } catch (refusal) {
+        setError(refuseFields(formApi, refusal, FIELD_OF_REASON, "settings"));
+      }
     },
-    onError: (error) => setCodeError(errorMessage(error, { namespace: "settings" })),
   });
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setCodeError(null);
-    disable.mutate();
-  };
+  const disabling = useStore(form.store, (state) => state.isSubmitting);
 
   return (
     <Dialog
       open
-      onOpenChange={(open) => !open && !disable.isPending && onClose()}
+      onOpenChange={(open) => !open && !disabling && onClose()}
       title={t("settings:security.totp.disableTitle")}
       description={t("settings:security.totp.disableLead")}
     >
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <TextField
-          label={t("settings:security.totp.disableCode")}
-          hint={t("settings:security.totp.disableCodeHint")}
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-          error={codeError ?? undefined}
-          autoComplete="one-time-code"
-          autoCapitalize="none"
-          spellCheck={false}
-          autoFocus
-          required
-        />
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose} disabled={disable.isPending}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button type="submit" variant="danger" loading={disable.isPending}>
-            {t("settings:security.totp.disableConfirm")}
-          </Button>
-        </div>
-      </form>
+      <form.AppForm>
+        <form.Form className="flex flex-col gap-4">
+          <form.AppField name="code" validators={{ onChange: totpOrRecoveryCodeRule }}>
+            {(field) => (
+              <field.TextField
+                namespace="settings"
+                label={t("settings:security.totp.disableCode")}
+                hint={t("settings:security.totp.disableCodeHint")}
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                spellCheck={false}
+                autoFocus
+              />
+            )}
+          </form.AppField>
+          <FormError error={error} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose} disabled={disabling}>
+              {t("common:actions.cancel")}
+            </Button>
+            <form.SubmitButton variant="danger">
+              {t("settings:security.totp.disableConfirm")}
+            </form.SubmitButton>
+          </div>
+        </form.Form>
+      </form.AppForm>
     </Dialog>
   );
 }

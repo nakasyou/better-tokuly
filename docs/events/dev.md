@@ -19,10 +19,12 @@ Authorization: Bearer tkl_…  ──▶ core auth middleware (tokuly_core::api_
                                    └─ AuthContext { user_id, roles: [], api_token: Some(…) } ──▶ handler
 ```
 
-- Secrets are `tkl_<kind>_<36 random><6 checksum>`: `pat` personal access
-  token, `bot` bot token, `oat` / `ort` OAuth access and refresh token, `oac`
-  authorization code, `odc` device code, `cs` client secret, `whs` webhook
-  signing secret. Only a keyed hash is stored (webhook secrets: encrypted).
+- Secrets are `tkl_<kind>_<body><6 checksum>`: `pat` personal access
+  token, `bot` bot token, `cs` client secret, `whs` webhook signing secret
+  (body: 36 random base62); `oat` / `ort` OAuth access and refresh token,
+  `oac` authorization code, `odc` device code (body: the `oauth-as`
+  credential, 64 hex, framed at the HTTP edge). Only a keyed hash is stored
+  (webhook secrets: encrypted; OAuth records: sealed, keyed by the hash).
 - Scopes are `<domain>:read` / `<domain>:write`. What each RPC needs is
   listed RPC by RPC in `tokuly_core::api_access`; an RPC that is not listed
   cannot be called with a token (`TOKEN_NOT_ALLOWED`), and a test in this
@@ -285,14 +287,16 @@ middleware:
 
 | Route | What |
 |---|---|
-| `POST /oauth/token` | RFC 6749 token endpoint: `authorization_code` (PKCE `S256` required), `refresh_token` (rotation, reuse revokes the family), `urn:ietf:params:oauth:grant-type:device_code`. Client authentication: `client_secret_basic`, `client_secret_post`, or none for public clients. |
+| `POST /oauth/token` | RFC 6749 token endpoint: `authorization_code` (PKCE `S256` required; `redirect_uri` again when the request named one), `refresh_token` (rotation, reuse revokes the family), `urn:ietf:params:oauth:grant-type:device_code`. Client authentication: `client_secret_basic`, `client_secret_post`, or none for public clients. A grant of a suspended account, or approved by a session revoked since, is `invalid_grant` (a device code: `expired_token`). |
 | `POST /oauth/revoke` | RFC 7009. |
 | `POST /oauth/device_authorization` | RFC 8628, only for applications registered with `device_flow` (`unauthorized_client` otherwise; codes issued earlier die when the flag is switched off). The user approves at `<public url>/device`. |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata. The issuer is `<public url><api path prefix>`. |
 | `GET /reference/descriptor.binpb` | The `FileDescriptorSet` of the whole API. |
 
-The authorization endpoint is the web app's page `/oauth/authorize`, driven
-by `AuthorizationService`.
+The protocol is `oauth-as`'s (its HTTP service behind the three POST routes);
+its records are in `dev_oauth_*` (`oauth_store.rs`). The authorization
+endpoint is the web app's page `/oauth/authorize`, driven by
+`AuthorizationService`.
 
 ## Public Rust API
 

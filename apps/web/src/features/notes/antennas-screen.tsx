@@ -11,8 +11,9 @@ import { Menu } from "#/components/ui/menu";
 import { EmptyState, Skeleton } from "#/components/ui/page";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
+import { ANTENNAS_MAX } from "./antenna-rules";
 import { AntennaEditor, sourceKey } from "./antennas-editor";
-import { ANTENNA_LIMITS, antennaClient, useAntenna, useAntennas } from "./lists-api";
+import { antennaClient, useAntenna, useAntennas } from "./lists-api";
 import { LISTS_NS } from "./lists-editor";
 import { ComposeButton, NotesPage } from "./shell";
 import { noteAge } from "./time";
@@ -39,7 +40,7 @@ export function AntennasScreen() {
   const antennas = useAntennas();
   const summary = useAntennaSummary();
   const [creating, setCreating] = useState(false);
-  const full = (antennas.data?.length ?? 0) >= ANTENNA_LIMITS.antennas;
+  const full = (antennas.data?.length ?? 0) >= ANTENNAS_MAX;
   const create = (
     <Button icon={<Radio className="size-4" />} onClick={() => setCreating(true)}>
       {t("antennas.create")}
@@ -62,7 +63,7 @@ export function AntennasScreen() {
       }
     >
       <p className="mb-3 px-1 text-sm text-ink-soft">
-        {t("antennas.lead", { count: ANTENNA_LIMITS.antennas })}
+        {t("antennas.lead", { count: ANTENNAS_MAX })}
       </p>
       {antennas.isPending ? (
         <div className="flex flex-col gap-2" aria-busy>

@@ -667,6 +667,7 @@ fn world_stat(index: &RegionIndex, cell_count: i64, explored_km2: f64, friend_ra
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl FootprintService for Geo {
     async fn get_cells(
         &self,

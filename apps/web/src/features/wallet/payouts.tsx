@@ -1,3 +1,4 @@
+import { useStore } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { wallet } from "@tokuly/api";
 import { formatCoins, formatMoney, rememberBalance, walletKeys } from "@tokuly/core/wallet";
@@ -6,14 +7,15 @@ import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import { Coins } from "#/components/ui/coins";
 import { Dialog } from "#/components/ui/dialog";
-import { TextArea, TextField } from "#/components/ui/field";
+import { reasonOf, refuseFields, useAppForm } from "#/components/ui/form";
 import { SelectField } from "#/components/ui/select";
 import { cn } from "#/lib/cn";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
 import { earningsClient } from "./api";
-import { parseCoins, payoutMoney, payoutProblem } from "./format";
+import { parseCoins, payoutMoney } from "./format";
 import { StatusChip, type Tone } from "./parts";
+import { PAYOUT_TEXT_MAX, payoutAmountRule, payoutDestinationRule, payoutNoteRule } from "./rules";
 
 const STATUS: Partial<Record<wallet.PayoutStatus, { key: string; tone: Tone }>> = {
   [wallet.PayoutStatus.PENDING]: { key: "pending", tone: "wait" },
@@ -57,8 +59,14 @@ export function isOpenPayout(payout: wallet.PayoutRequest): boolean {
   );
 }
 
-const DESTINATION_MAX = 500;
-const NOTE_MAX = 500;
+/** Which field a refusal of the server belongs under. */
+const FIELD_OF_REASON = {
+  AMOUNT_INVALID: "amount",
+  INSUFFICIENT_EARNINGS: "amount",
+  PAYOUT_BELOW_MINIMUM: "amount",
+  PAYOUT_DESTINATION_INVALID: "destination",
+  PAYOUT_NOTE_TOO_LONG: "note",
+} as const;
 
 /**
  * The payout request form. Amounts are checked against the server's minimum
@@ -79,131 +87,151 @@ export function PayoutRequestDialog({
   const { t, i18n } = useTranslation(["wallet", "common"]);
   const queryClient = useQueryClient();
   const [idempotencyKey] = useState(() => crypto.randomUUID());
-  const [amount, setAmount] = useState(() => available.toString());
-  const [method, setMethod] = useState<MethodKey>("bank");
-  const [destination, setDestination] = useState("");
-  const [note, setNote] = useState("");
-  /** Field errors appear once the person has tried to send. */
-  const [submitted, setSubmitted] = useState(false);
-
-  const coins = parseCoins(amount);
-  const problem = coins === undefined ? "invalid" : payoutProblem(coins, available, terms.minCoins);
-  const amountError =
-    problem === "invalid"
-      ? t("payout.form.amountInvalid")
-      : problem === "belowMinimum"
-        ? t("payout.form.belowMinimum", { coins: formatCoins(terms.minCoins) })
-        : problem === "aboveAvailable"
-          ? t("payout.form.aboveAvailable", { coins: formatCoins(available) })
-          : undefined;
-  const destinationError = destination.trim() ? undefined : t("payout.form.destinationRequired");
-
-  const request = useMutation({
-    mutationFn: () =>
-      earningsClient().requestPayout({
-        coins: coins ?? 0n,
-        method: METHODS[method],
-        destination: destination.trim(),
-        note: note.trim(),
-        idempotencyKey,
-      }),
-    onSuccess: (response) => {
-      rememberBalance(queryClient, response.balance);
-      void queryClient.invalidateQueries({ queryKey: walletKeys.payouts });
-      void queryClient.invalidateQueries({ queryKey: walletKeys.earnings });
-      void queryClient.invalidateQueries({ queryKey: walletKeys.ledgers });
-      toast.success(t("payout.toast.requested"));
-      onOpenChange(false);
-    },
-    onError: (error) => toast.error(errorMessage(error, { namespace: "wallet" })),
-  });
-
-  const submit = () => {
-    setSubmitted(true);
-    if (!amountError && !destinationError) request.mutate();
+  const amountRule = payoutAmountRule(available, terms.minCoins);
+  /** The wallet's own words for what is wrong with an amount, with the numbers in them. */
+  const amountProblem = (text: string) => {
+    const reason = reasonOf(amountRule, text);
+    if (reason === "PAYOUT_BELOW_MINIMUM")
+      return t("payout.form.belowMinimum", { coins: formatCoins(terms.minCoins) });
+    if (reason === "INSUFFICIENT_EARNINGS")
+      return t("payout.form.aboveAvailable", { coins: formatCoins(available) });
+    return reason && t("payout.form.amountInvalid");
   };
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={t("payout.form.title")}
-      description={t("payout.form.lead")}
-      footer={
-        <>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={request.isPending}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button loading={request.isPending} onClick={submit}>
-            {t("payout.form.submit")}
-          </Button>
-        </>
+  const form = useAppForm({
+    defaultValues: {
+      amount: available.toString(),
+      method: "bank" as MethodKey,
+      destination: "",
+      note: "",
+    },
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        const response = await earningsClient().requestPayout({
+          coins: parseCoins(value.amount) ?? 0n,
+          method: METHODS[value.method],
+          destination: value.destination.trim(),
+          note: value.note.trim(),
+          idempotencyKey,
+        });
+        rememberBalance(queryClient, response.balance);
+        void queryClient.invalidateQueries({ queryKey: walletKeys.payouts });
+        void queryClient.invalidateQueries({ queryKey: walletKeys.earnings });
+        void queryClient.invalidateQueries({ queryKey: walletKeys.ledgers });
+        toast.success(t("payout.toast.requested"));
+        onOpenChange(false);
+      } catch (error) {
+        const text = refuseFields(formApi, error, FIELD_OF_REASON, "wallet");
+        if (text) toast.error(text);
       }
-    >
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
-      >
-        <TextField
-          label={t("payout.form.amount")}
-          inputMode="numeric"
-          autoComplete="off"
-          value={amount}
-          onChange={(event) => setAmount(event.target.value)}
-          // The amount is wrong the moment it is typed; do not wait for a submit to say so.
-          error={amount.trim() === "" && !submitted ? undefined : amountError}
-          hint={t("payout.form.amountHint", {
-            available: formatCoins(available),
-            minimum: formatCoins(terms.minCoins),
-          })}
-          trailing={
-            <Button variant="ghost" size="sm" onClick={() => setAmount(available.toString())}>
-              {t("payout.form.all")}
+    },
+  });
+  const [amount, method, sending] = useStore(form.store, (state) => [
+    state.values.amount,
+    state.values.method,
+    state.isSubmitting,
+  ]);
+  const coins = amountProblem(amount) ? undefined : parseCoins(amount);
+
+  return (
+    <form.AppForm>
+      <Dialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title={t("payout.form.title")}
+        description={t("payout.form.lead")}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
+              {t("common:actions.cancel")}
             </Button>
-          }
-        />
-        <div className="flex items-center justify-between rounded-2xl bg-surface-2 px-4 py-3">
-          <span className="text-sm font-bold text-ink-soft">{t("payout.form.youGet")}</span>
-          <span className="text-xl font-black">
-            {formatMoney(
-              payoutMoney(amountError || coins === undefined ? 0n : coins, terms.minorPer100Coins),
-              terms.currency,
-              i18n.language,
+            <form.SubmitButton form="wallet-payout-form">
+              {t("payout.form.submit")}
+            </form.SubmitButton>
+          </>
+        }
+      >
+        <form.Form id="wallet-payout-form" className="flex flex-col gap-4">
+          {/* The amount is wrong the moment it is typed; do not wait for a submit to say so. */}
+          <form.AppField
+            name="amount"
+            validators={{ onChange: ({ value }) => amountProblem(value) }}
+          >
+            {(field) => (
+              <field.TextField
+                live
+                label={t("payout.form.amount")}
+                inputMode="numeric"
+                autoComplete="off"
+                hint={t("payout.form.amountHint", {
+                  available: formatCoins(available),
+                  minimum: formatCoins(terms.minCoins),
+                })}
+                trailing={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => field.handleChange(available.toString())}
+                  >
+                    {t("payout.form.all")}
+                  </Button>
+                }
+              />
             )}
-          </span>
-        </div>
-        <SelectField<MethodKey>
-          label={t("payout.form.method")}
-          value={method}
-          onChange={setMethod}
-          options={(Object.keys(METHODS) as MethodKey[]).map((key) => ({
-            value: key,
-            label: t(`payout.method.${key}`),
-          }))}
-        />
-        <TextArea
-          label={t("payout.form.destination")}
-          value={destination}
-          maxLength={DESTINATION_MAX}
-          onChange={(event) => setDestination(event.target.value)}
-          placeholder={t(`payout.form.destinationPlaceholder.${method}`)}
-          error={submitted ? destinationError : undefined}
-          hint={t("payout.form.destinationHint")}
-        />
-        <TextArea
-          label={t("payout.form.note")}
-          value={note}
-          maxLength={NOTE_MAX}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder={t("payout.form.notePlaceholder")}
-        />
-        {/* Lets the keyboard's "go" key send the form. */}
-        <button type="submit" hidden />
-      </form>
-    </Dialog>
+          </form.AppField>
+          <div className="flex items-center justify-between rounded-2xl bg-surface-2 px-4 py-3">
+            <span className="text-sm font-bold text-ink-soft">{t("payout.form.youGet")}</span>
+            <span className="text-xl font-black">
+              {formatMoney(
+                payoutMoney(coins ?? 0n, terms.minorPer100Coins),
+                terms.currency,
+                i18n.language,
+              )}
+            </span>
+          </div>
+          <form.AppField name="method">
+            {(field) => (
+              <field.Control>
+                {(value: MethodKey, change) => (
+                  <SelectField<MethodKey>
+                    label={t("payout.form.method")}
+                    value={value}
+                    onChange={change}
+                    options={(Object.keys(METHODS) as MethodKey[]).map((key) => ({
+                      value: key,
+                      label: t(`payout.method.${key}`),
+                    }))}
+                  />
+                )}
+              </field.Control>
+            )}
+          </form.AppField>
+          <form.AppField name="destination" validators={{ onChange: payoutDestinationRule }}>
+            {(field) => (
+              <field.TextArea
+                namespace="wallet"
+                label={t("payout.form.destination")}
+                maxLength={PAYOUT_TEXT_MAX}
+                placeholder={t(`payout.form.destinationPlaceholder.${method}`)}
+                hint={t("payout.form.destinationHint")}
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="note" validators={{ onChange: payoutNoteRule }}>
+            {(field) => (
+              <field.TextArea
+                namespace="wallet"
+                label={t("payout.form.note")}
+                maxLength={PAYOUT_TEXT_MAX}
+                placeholder={t("payout.form.notePlaceholder")}
+              />
+            )}
+          </form.AppField>
+          {/* Lets the keyboard's "go" key send the form. */}
+          <button type="submit" hidden />
+        </form.Form>
+      </Dialog>
+    </form.AppForm>
   );
 }
 

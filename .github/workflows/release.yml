@@ -21,6 +21,12 @@ on:
     paths: [.github/workflows/release.yml]
 
 # Read only, but for the jobs that publish: the images (packages) and the Release (contents).
+# A newer push to a pull request replaces its dry run; a tag's release always runs to the end
+# (each tag is a group of its own).
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read # check out the source
 
@@ -65,6 +71,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
       - name: The migrations are frozen
         if: steps.version.outputs.prerelease == 'false'
         working-directory: backend/migrations
@@ -87,7 +94,7 @@ jobs:
     permissions:
       contents: read # check out the source
       packages: write # publish the version's images
-    uses: ./.github/workflows/images.yml
+    uses: $/.github/workflows/images.yml
     with:
       tags: ${{ needs.version.outputs.tags }}
       release: true
@@ -106,12 +113,19 @@ jobs:
       RELEASE_CERT_SHA256: cec266b1fd5f32ed7f8d2bb18b59f2522fccd8cf39f2018bff1d4c8965bc40b0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-js
+        with:
+          persist-credentials: false
+      # What a release ships is built from nothing another run left behind (no caches).
+      - uses: $/.github/actions/setup-js
+        with:
+          restore-cache: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
       # A release signs with the release key; a dry run with a key made here, so an APK built from
       # a branch is never one a phone takes as an update of the released app.
       - name: The signing key
@@ -201,26 +215,22 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: The webview's development packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
             libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev libdbus-1-dev patchelf
-      - uses: ./.github/actions/setup-js
+      # What a release ships is built from nothing another run left behind (no caches).
+      - uses: $/.github/actions/setup-js
+        with:
+          restore-cache: false
       # The backend's pinned Rust, as CI builds the shell.
-      - id: rust
-        shell: bash
-        run: echo "toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' backend/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+      - uses: $/.github/actions/setup-rust
         with:
-          toolchain: ${{ steps.rust.outputs.toolchain }}
           targets: ${{ matrix.targets }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: apps/studio/src-tauri
-          shared-key: studio
-          save-if: false
       - if: needs.version.outputs.server != ''
         shell: bash
         env:
@@ -253,6 +263,8 @@ jobs:
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: tokuly-*
@@ -263,18 +275,27 @@ jobs:
           merge-multiple: true
           path: apps
 
+      # Every Rust crate the server contains, its licence and where its source is (MPL-2.0
+      # asks for the last); the archives below and the release carry it.
+      - name: Third-party notices
+        run: tools/ci/third-party-notices.sh "$RUNNER_TEMP/THIRD-PARTY-NOTICES.html"
+
       - name: Package what self-hosters need
         run: |
           mkdir -p dist
+          notices="$RUNNER_TEMP/THIRD-PARTY-NOTICES.html"
           # The server binary, for people who run it without Docker.
           for pair in amd64:x86_64 arm64:aarch64; do
             chmod +x "binaries/tokuly-${pair%%:*}/tokuly"
-            tar -C "binaries/tokuly-${pair%%:*}" -czf "dist/tokuly-$VERSION-linux-${pair##*:}.tar.gz" tokuly
+            cp LICENSE docs/third-party.md "$notices" "binaries/tokuly-${pair%%:*}/"
+            tar -C "binaries/tokuly-${pair%%:*}" -czf "dist/tokuly-$VERSION-linux-${pair##*:}.tar.gz" \
+              tokuly LICENSE third-party.md THIRD-PARTY-NOTICES.html
           done
+          cp "$notices" dist/
           # The Compose stack pinned to this version: unpack, run tools/init-env.sh, docker compose up -d.
           kit="tokuly-selfhost-$VERSION"
           mkdir -p "dist/$kit/tools" "dist/$kit/infra" "dist/$kit/config"
-          cp compose.yaml LICENSE tokuly.example.toml "dist/$kit/"
+          cp compose.yaml LICENSE tokuly.example.toml docs/third-party.md "$notices" "dist/$kit/"
           cp config/README.md "dist/$kit/config/"
           sed "s/^TOKULY_VERSION=.*/TOKULY_VERSION=$VERSION/" .env.example > "dist/$kit/.env.example"
           cp tools/init-env.sh "dist/$kit/tools/"

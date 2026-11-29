@@ -101,29 +101,46 @@ test("on a phone a conversation takes the tab bar's place, and gives it back", a
   await expect(mainNav(page)).toBeVisible();
 });
 
+/** The scripts `page` fetches from now on, by path. */
+function scriptsOf(page: Page): string[] {
+  const scripts: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "script") scripts.push(new URL(request.url()).pathname);
+  });
+  return scripts;
+}
+/** The page's own chunk among `scripts` (`map-<hash>.js`, not the icons' `map-pin-…`). */
+const pageCode = (scripts: string[], name: string) =>
+  scripts.filter((path) => new RegExp(`/assets/${name}-[A-Za-z0-9_-]{8}\\.js$`).test(path));
+
 test("the tab bar's pages load their code while the phone is idle, before the first tap", async ({
   page,
   me: _me,
 }) => {
   test.skip(!isPhone(page), "the tab bar is the phone's");
-  const scripts: string[] = [];
-  page.on("request", (request) => {
-    if (request.resourceType() === "script") scripts.push(new URL(request.url()).pathname);
-  });
-  const pageCode = (name: string) =>
-    scripts.filter((path) => new RegExp(`/assets/${name}-[^/]+\\.js$`).test(path));
+  const scripts = scriptsOf(page);
 
   await page.goto("/me");
   await expect(mainNav(page)).toBeVisible();
   // Nothing pointed at the tabs: their code comes once the page is idle.
-  await expect.poll(() => pageCode("chat\\.index").length, { timeout: 15_000 }).toBe(1);
-  await expect.poll(() => pageCode("notes\\.index").length).toBe(1);
+  await expect.poll(() => pageCode(scripts, "chat\\.index").length, { timeout: 15_000 }).toBe(1);
+  await expect.poll(() => pageCode(scripts, "notes\\.index").length).toBe(1);
+  // Not the map's (about 1 MB): a phone may be on mobile data and never open it.
+  await page.waitForTimeout(2_000);
+  expect(pageCode(scripts, "map")).toEqual([]);
 
   // The first tap finds the page's code there: it does not fetch it again.
   const before = scripts.length;
   await mainNav(page).getByRole("link", { name: "チャット" }).click();
   await expect(page).toHaveURL(/\/chat$/);
-  expect(scripts.slice(before).filter((path) => /\/chat\.index-/.test(path))).toEqual([]);
+  expect(pageCode(scripts.slice(before), "chat\\.index")).toEqual([]);
+});
+
+test("on a computer the map's code is fetched ahead too", async ({ page, me: _me }) => {
+  test.skip(isPhone(page), "a phone fetches it ahead only on Wi-Fi, which a test cannot tell it");
+  const scripts = scriptsOf(page);
+  await page.goto("/me");
+  await expect.poll(() => pageCode(scripts, "map").length, { timeout: 20_000 }).toBe(1);
 });
 
 test("on a wide screen the rail opens search and a launcher over the page that is showing", async ({
@@ -250,6 +267,10 @@ test("sign-up says what is wrong under each field, and puts the server's refusal
   await page.getByRole("checkbox").check();
   await submit.click();
   const taken = page.getByText("このメールアドレスはすでに登録されています");
+  await expect(taken).toBeVisible();
+  // Only changing the address takes it away: leaving the field as it is keeps it.
+  await page.getByLabel("メールアドレス").focus();
+  await page.getByLabel("メールアドレス").blur();
   await expect(taken).toBeVisible();
 
   // Changing the address takes the refusal away; a free one signs up.

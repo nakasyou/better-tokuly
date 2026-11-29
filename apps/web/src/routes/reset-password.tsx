@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { identity, maxLength, minLength } from "@tokuly/api";
 import { type FormEvent, useState } from "react";
 import { AuthLayout } from "#/components/auth-layout";
 import { Button } from "#/components/ui/button";
@@ -68,7 +69,8 @@ function ResetPassword() {
             value={value}
             onChange={(e) => setValue(e.target.value)}
             autoComplete="new-password"
-            minLength={8}
+            minLength={minLength(identity.ResetPasswordRequestSchema, "newPassword")}
+            maxLength={maxLength(identity.ResetPasswordRequestSchema, "newPassword")}
             required
             autoFocus
           />

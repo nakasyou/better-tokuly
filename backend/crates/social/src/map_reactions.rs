@@ -31,7 +31,6 @@ const MAX_RECIPIENTS: usize = 50;
 const MAX_PER_RECIPIENT_PER_MINUTE: u32 = 60;
 /// Unplayed reactions returned at once; older ones follow after an ack.
 const MAX_PENDING: i64 = 200;
-const MAX_ACKS: usize = 500;
 /// Unplayed reactions older than this are not replayed anymore.
 pub(crate) const PENDING_DAYS: i32 = 7;
 const MAX_EMOJI_GRAPHEMES: usize = 3;
@@ -73,8 +72,8 @@ impl Reaction {
             _ => None,
         };
         // 0 is what a client sends when it does not care: a plain tap.
+        // (Up to 5: the request's rule.)
         let intensity = if intensity == 0 { 1 } else { intensity };
-        ensure!((1..=5).contains(&intensity), invalid, "INVALID_INTENSITY", "intensity is between 1 and 5");
         Ok(Self { kind, emoji, stamp_id, intensity })
     }
 }
@@ -256,7 +255,6 @@ impl Social {
     /// Marks reactions addressed to `user_id` as played. IDs of other
     /// people's reactions (or unknown ones) are ignored.
     pub(crate) async fn ack_map_reactions(&self, user_id: Uuid, reaction_ids: &[Uuid]) -> AppResult<()> {
-        ensure!(reaction_ids.len() <= MAX_ACKS, invalid, "TOO_MANY_IDS", "at most {MAX_ACKS} reactions per request");
         sqlx::query(
             "UPDATE map_reactions SET acked_at = now() WHERE to_user_id = $1 AND id = ANY($2) AND acked_at IS NULL",
         )
@@ -308,14 +306,12 @@ mod tests {
     }
 
     #[test]
-    fn kind_and_intensity_are_checked() {
+    fn kind_is_checked() {
         assert_eq!(Reaction::parse(None, "", "", 1).unwrap_err().reason, "INVALID_REACTION_KIND");
         assert_eq!(
             Reaction::parse(Some(MAP_REACTION_KIND_UNSPECIFIED), "", "", 1).unwrap_err().reason,
             "INVALID_REACTION_KIND"
         );
-        assert_eq!(Reaction::parse(Some(MAP_REACTION_KIND_EYES), "", "", 6).unwrap_err().reason, "INVALID_INTENSITY");
-        assert_eq!(Reaction::parse(Some(MAP_REACTION_KIND_EYES), "", "", -1).unwrap_err().reason, "INVALID_INTENSITY");
         assert_eq!(Reaction::parse(Some(MAP_REACTION_KIND_DRINKS), "", "", 5).unwrap().intensity, 5);
     }
 }

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { chat, type common } from "@tokuly/api";
 import { isGroup } from "@tokuly/core/chat";
 import { byteSize } from "@tokuly/core/format/bytes";
+import { miniAppMessage } from "@tokuly/core/miniapps";
 import {
   Camera,
   CornerUpLeft,
@@ -14,6 +15,7 @@ import {
   Plus,
   Send,
   Smile,
+  Sparkles,
   Sticker,
   X,
 } from "lucide-react";
@@ -29,6 +31,7 @@ import { toast } from "sonner";
 import { Avatar } from "#/components/ui/avatar";
 import { Menu, type MenuAction } from "#/components/ui/menu";
 import { EmojiPicker, EmojiSuggestBar } from "#/features/emoji";
+import { MiniAppPicker } from "#/features/miniapps";
 import { StampPicker } from "#/features/stamps";
 import { cn } from "#/lib/cn";
 import { isInputMethodKey } from "#/lib/input-method";
@@ -102,6 +105,7 @@ export function Composer({
   const [files, setFiles] = useState<OutgoingFile[]>([]);
   const [recording, setRecording] = useState(false);
   const [sharingPlace, setSharingPlace] = useState(false);
+  const [pickingMiniApp, setPickingMiniApp] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionsOff, setMentionsOff] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -364,6 +368,12 @@ export function Composer({
       disabled: limited,
       onSelect: () => setSharingPlace(true),
     },
+    {
+      label: t("composer.miniApp"),
+      icon: <Sparkles />,
+      disabled: limited,
+      onSelect: () => setPickingMiniApp(true),
+    },
     ...(onRequestPov
       ? [{ label: t("composer.pov"), icon: <Camera />, disabled: limited, onSelect: onRequestPov }]
       : []),
@@ -609,6 +619,14 @@ export function Composer({
         open={sharingPlace}
         onOpenChange={setSharingPlace}
         onShare={(location) => deliver({ text: "", location })}
+      />
+      <MiniAppPicker
+        open={pickingMiniApp}
+        onOpenChange={setPickingMiniApp}
+        onPick={(miniApp) => {
+          setPickingMiniApp(false);
+          deliver({ text: miniAppMessage(miniApp.appId, window.location.origin) });
+        }}
       />
     </div>
   );

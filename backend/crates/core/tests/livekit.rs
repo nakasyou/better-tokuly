@@ -3,7 +3,7 @@
 //!
 //! Nobody connects to the rooms made here; what a connected participant
 //! looks like is covered where a domain uses it (`tokuly-spaces`).
-use tokuly_core::livekit::{DataOptions, LiveKit, ParticipantUpdate, Permission, REJECTED, RoomOptions, UNAVAILABLE};
+use tokuly_core::livekit::{CreateRoomOptions, LiveKit, REJECTED, UNAVAILABLE, UpdateParticipantOptions, proto};
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| {
@@ -31,12 +31,14 @@ async fn a_room_is_created_listed_and_deleted() {
     let livekit = livekit();
     let name = room_name();
 
-    let options = RoomOptions::named(&name)
-        .empty_timeout(120)
-        .departure_timeout(7)
-        .max_participants(12)
-        .metadata("{\"kind\":\"test\"}");
-    let created = livekit.create_room(&options).await.expect("create room");
+    let options = CreateRoomOptions {
+        empty_timeout: 120,
+        departure_timeout: 7,
+        max_participants: 12,
+        metadata: "{\"kind\":\"test\"}".into(),
+        ..Default::default()
+    };
+    let created = livekit.create_room(&name, options).await.expect("create room");
     assert_eq!(created.name, name);
     assert!(created.sid.starts_with("RM_"), "{created:?}");
     assert_eq!((created.empty_timeout, created.departure_timeout, created.max_participants), (120, 7, 12));
@@ -45,7 +47,10 @@ async fn a_room_is_created_listed_and_deleted() {
     assert!(created.creation_time > 1_700_000_000, "{created:?}");
 
     // Creating it again returns the room that exists, settings untouched.
-    let again = livekit.create_room(&RoomOptions::named(&name).max_participants(99)).await.expect("create again");
+    let again = livekit
+        .create_room(&name, CreateRoomOptions { max_participants: 99, ..Default::default() })
+        .await
+        .expect("create again");
     assert_eq!((again.sid.as_str(), again.max_participants), (created.sid.as_str(), 12));
 
     let listed = livekit.list_rooms(std::slice::from_ref(&name)).await.expect("list rooms");
@@ -66,28 +71,23 @@ async fn a_room_is_created_listed_and_deleted() {
 async fn someone_who_is_not_connected_is_not_an_error() {
     let livekit = livekit();
     let name = room_name();
-    livekit.create_room(&RoomOptions::named(&name).empty_timeout(60)).await.expect("create room");
+    livekit
+        .create_room(&name, CreateRoomOptions { empty_timeout: 60, ..Default::default() })
+        .await
+        .expect("create room");
 
     assert!(livekit.get_participant(&name, "nobody").await.expect("get participant").is_none());
     assert!(!livekit.remove_participant(&name, "nobody").await.expect("remove participant"));
-    let update = ParticipantUpdate {
-        permission: Some(Permission { can_subscribe: true, ..Default::default() }),
-        metadata: Some("{}".into()),
-        name: None,
+    let update = UpdateParticipantOptions {
+        permission: Some(proto::ParticipantPermission { can_subscribe: true, ..Default::default() }),
+        metadata: "{}".into(),
+        ..Default::default()
     };
-    assert!(livekit.update_participant(&name, "nobody", &update).await.expect("update participant").is_none());
+    assert!(livekit.update_participant(&name, "nobody", update).await.expect("update participant").is_none());
     // Nothing answers for a participant who is not there.
     let error = livekit.mute_track(&name, "nobody", "TR_none", true).await.unwrap_err();
     assert_eq!(error.reason, UNAVAILABLE, "{error}");
-    // A message for an empty room is accepted and reaches nobody.
-    livekit
-        .send_data(&name, b"hello", &DataOptions { topic: "test".into(), ..Default::default() })
-        .await
-        .expect("send data");
-
     assert!(livekit.delete_room(&name).await.unwrap());
-    let error = livekit.send_data(&name, b"hello", &DataOptions::default()).await.unwrap_err();
-    assert_eq!(error.reason, UNAVAILABLE, "nothing answers for a room that is gone: {error}");
 }
 
 #[tokio::test]
@@ -99,7 +99,7 @@ async fn another_key_pair_is_turned_away() {
         "not-the-secret-livekit-was-started-with",
     )
     .unwrap();
-    let error = impostor.create_room(&RoomOptions::named(&room_name())).await.unwrap_err();
+    let error = impostor.create_room(&room_name(), CreateRoomOptions::default()).await.unwrap_err();
     assert_eq!(error.reason, REJECTED, "{error}");
     assert_eq!(error.code, connectrpc::ErrorCode::Unavailable);
     let error = impostor.list_participants("any").await.unwrap_err();

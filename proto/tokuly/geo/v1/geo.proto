@@ -4,8 +4,10 @@ syntax = "proto3";
 // footprints (scratch map), trips/ETA, place alerts and public live shares.
 package tokuly.geo.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/identity/v1/identity.proto";
 
 // ───────────────────────────── Live locations ─────────────────────────────
@@ -117,7 +119,10 @@ message LocationSample {
 
 message ReportLocationsRequest {
   // Oldest first. Up to 500 per call.
-  repeated LocationSample samples = 1;
+  repeated LocationSample samples = 1 [
+    (buf.validate.field).repeated.max_items = 500,
+    (tokuly.common.v1.reason) = "TOO_MANY_SAMPLES"
+  ];
 }
 
 message ReportLocationsResponse {
@@ -273,13 +278,31 @@ message GetGhostSettingsResponse {
 
 message SetGhostModeRequest {
   // Empty = the default for everyone; otherwise per-friend overrides.
-  repeated string user_ids = 1;
+  repeated string user_ids = 1 [
+    (buf.validate.field).repeated = {
+      max_items: 200
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_USERS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
   // PRECISE on an override removes it. While the default for everyone is
   // not PRECISE it is kept instead, as an exception: that friend goes on
   // seeing the precise location.
   GhostMode mode = 2;
   // 0 = until changed.
-  int32 duration_seconds = 3;
+  int32 duration_seconds = 3 [
+    (buf.validate.field).int32 = {
+      gte: 0
+      lte: 2592000
+    },
+    (tokuly.common.v1.reason) = "INVALID_DURATION"
+  ];
 }
 
 message SetGhostModeResponse {
@@ -320,7 +343,13 @@ message LiveShare {
 
 message CreateLiveShareRequest {
   // 5 minutes to 24 hours.
-  int32 duration_seconds = 1;
+  int32 duration_seconds = 1 [
+    (buf.validate.field).int32 = {
+      gte: 300
+      lte: 86400
+    },
+    (tokuly.common.v1.reason) = "INVALID_DURATION"
+  ];
   string label = 2;
 }
 
@@ -441,7 +470,14 @@ message CreatePlaceRequest {
   string emoji = 2;
   PlaceLabel label = 3;
   tokuly.common.v1.LatLng center = 4;
-  double radius_meters = 5;
+  double radius_meters = 5 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).double = {
+      gte: 25
+      lte: 1000
+    },
+    (tokuly.common.v1.reason) = "INVALID_RADIUS"
+  ];
   tokuly.common.v1.Visibility visibility = 6;
   string category = 7;
   string photo_asset_id = 8;
@@ -457,7 +493,14 @@ message UpdatePlaceRequest {
   optional string emoji = 3;
   optional PlaceLabel label = 4;
   tokuly.common.v1.LatLng center = 5;
-  optional double radius_meters = 6;
+  optional double radius_meters = 6 [
+    (buf.validate.field).cel = {
+      id: "INVALID_RADIUS"
+      message: "0 (the default) or 25 to 1000 meters"
+      expression: "this == 0.0 || (this >= 25.0 && this <= 1000.0)"
+    },
+    (tokuly.common.v1.reason) = "INVALID_RADIUS"
+  ];
   optional tokuly.common.v1.Visibility visibility = 7;
   optional string category = 8;
   optional string photo_asset_id = 9;
@@ -579,7 +622,19 @@ message CheckInRequest {
     tokuly.common.v1.LatLng position = 2;
   }
   string message = 3;
-  repeated string with_user_ids = 4;
+  repeated string with_user_ids = 4 [
+    (buf.validate.field).repeated = {
+      max_items: 20
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_USERS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message CheckInResponse {
@@ -720,7 +775,19 @@ message RoutePoint {
 message SetDayMemoRequest {
   string date = 1;
   string text = 2;
-  repeated string photo_asset_ids = 3;
+  repeated string photo_asset_ids = 3 [
+    (buf.validate.field).repeated = {
+      max_items: 10
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_PHOTOS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message SetDayMemoResponse {
@@ -993,7 +1060,19 @@ message Trip {
 message StartTripRequest {
   Destination destination = 1;
   TravelMode mode = 2;
-  repeated string share_with_user_ids = 3;
+  repeated string share_with_user_ids = 3 [
+    (buf.validate.field).repeated = {
+      max_items: 100
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_USERS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
   // Notify the sharees on arrival.
   bool notify_on_arrival = 4;
 }
@@ -1128,7 +1207,14 @@ message CreatePlaceAlertRequest {
     // The subject's own labelled place (e.g. their HOME).
     PlaceLabel subject_place_label = 4;
   }
-  double radius_meters = 5;
+  double radius_meters = 5 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).double = {
+      gte: 25
+      lte: 1000
+    },
+    (tokuly.common.v1.reason) = "INVALID_RADIUS"
+  ];
   string place_name = 6;
   AlertTrigger trigger = 7;
   bool recurring = 8;
@@ -1176,7 +1262,10 @@ message Sos {
 message TriggerSosRequest {
   string message = 1;
   // Empty = all friends.
-  repeated string notify_user_ids = 2;
+  repeated string notify_user_ids = 2 [
+    (buf.validate.field).repeated.max_items = 100,
+    (tokuly.common.v1.reason) = "TOO_MANY_USERS"
+  ];
 }
 
 message TriggerSosResponse {

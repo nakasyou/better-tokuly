@@ -6,6 +6,7 @@ use tokuly_proto::social::*;
 
 use crate::Social;
 
+#[protovalidate_buffa::connect_impl]
 impl InteractionService for Social {
     async fn bump(&self, ctx: RequestContext, request: ServiceRequest<'_, BumpRequest>) -> ServiceResult<BumpResponse> {
         handle(async {

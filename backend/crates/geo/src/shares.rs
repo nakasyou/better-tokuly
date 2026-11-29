@@ -30,8 +30,6 @@ use crate::{
     visibility::{self, Subject},
 };
 
-const MIN_SECONDS: i32 = 5 * 60;
-const MAX_SECONDS: i32 = 24 * 3600;
 const MAX_LABEL_CHARS: usize = 60;
 const MAX_ACTIVE: i64 = 10;
 /// 32 base62 characters: about 190 bits.
@@ -95,12 +93,6 @@ impl Geo {
         duration_seconds: i32,
         label: &str,
     ) -> AppResult<LiveShare> {
-        ensure!(
-            (MIN_SECONDS..=MAX_SECONDS).contains(&duration_seconds),
-            invalid,
-            "INVALID_DURATION",
-            "a live share lasts between 5 minutes and 24 hours"
-        );
         let label = label.trim();
         ensure!(
             label.chars().count() <= MAX_LABEL_CHARS && !label.chars().any(char::is_control),

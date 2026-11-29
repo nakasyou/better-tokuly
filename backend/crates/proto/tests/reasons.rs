@@ -94,12 +94,16 @@ fn every_message_rule_is_named_by_its_reason() {
 #[test]
 fn services_with_rules_check_them() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    // (domain, service): two packages may name a service alike (`ClipService`
+    // in notes and in live), and a domain's services live in its own crate.
     let mut services = Vec::new();
     for file in descriptors().file.iter().filter(|f| f.dependency.iter().any(|d| d == "buf/validate/validate.proto")) {
-        services.extend(file.service.iter().filter_map(|s| s.name.clone()));
+        let domain = file.package.as_deref().unwrap_or_default().split('.').nth(1).unwrap_or_default().to_owned();
+        services.extend(file.service.iter().filter_map(|s| s.name.clone()).map(|name| (domain.clone(), name)));
     }
     let mut unchecked = Vec::new();
     for crate_dir in std::fs::read_dir(repo.join("backend/crates")).unwrap().flatten() {
+        let crate_name = crate_dir.file_name().to_string_lossy().into_owned();
         let mut pending = vec![crate_dir.path().join("src")];
         while let Some(dir) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -116,7 +120,8 @@ fn services_with_rules_check_them() {
                         continue;
                     };
                     let checked = i > 0 && lines[i - 1].trim() == "#[protovalidate_buffa::connect_impl]";
-                    if services.iter().any(|s| s == service) && line.contains(" for ") && !checked {
+                    let ours = services.iter().any(|(domain, name)| *domain == crate_name && name == service);
+                    if ours && line.contains(" for ") && !checked {
                         unchecked.push(format!("{}:{}", path.display(), i + 1));
                     }
                 }

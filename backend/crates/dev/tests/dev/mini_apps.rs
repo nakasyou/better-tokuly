@@ -468,3 +468,98 @@ async fn a_new_origin_or_scope_set_asks_again() {
     approve("https://warikan.example.net/", &["friends"]).await;
     assert!(open(&ctx, &eve, &app_id).await.unwrap().granted_scopes.is_empty());
 }
+
+/// An approved mini app named `name`.
+async fn approved_named(ctx: &Ctx, owner: &TestUser, moderator: &TestUser, name: &str) -> String {
+    let app = create_app(ctx, owner, &["notes:read"], AppClientType::APP_CLIENT_TYPE_PUBLIC).await;
+    let draft =
+        set(ctx, owner, &SetMiniAppManifestRequest { name: name.into(), ..manifest(&app.id, LAUNCH_URL, &[]) }).await;
+    submit(ctx, owner, &app.id).await.expect("submitted");
+    review(ctx, moderator, &app.id, draft.revision, true, "").await.expect("approved");
+    app.id
+}
+
+async fn store(
+    ctx: &Ctx,
+    person: &TestUser,
+    query: &str,
+    limit: i32,
+    cursor: &str,
+) -> Result<ListMiniAppsResponse, RpcError> {
+    let request = ListMiniAppsRequest {
+        query: query.into(),
+        page: tokuly_proto::common::PageRequest { limit, cursor: cursor.into(), ..Default::default() }.into(),
+        ..Default::default()
+    };
+    call(ctx, "ListMiniApps", person, &request).await
+}
+
+fn ids(listed: &ListMiniAppsResponse) -> Vec<&str> {
+    listed.mini_apps.iter().map(|app| app.app_id.as_str()).collect()
+}
+
+#[tokio::test]
+async fn the_store_lists_approved_mini_apps_people_can_open_newest_first() {
+    let ctx = start().await;
+    let (dana, mod_, eve) =
+        (ctx.app.user("dana").await, ctx.app.user_with_roles("mod", &["moderator"]).await, ctx.app.user("eve").await);
+    // A word of this test's own: other tests' mini apps share the database.
+    let word = format!("w{}", &Uuid::now_v7().simple().to_string()[24..]);
+    let first = approved_named(&ctx, &dana, &mod_, &format!("{word} 割り勘")).await;
+    let second = approved_named(&ctx, &dana, &mod_, &format!("{word} 日程調整")).await;
+    // A draft and one in review are nobody's to find.
+    let drafted = create_app(&ctx, &dana, &["notes:read"], AppClientType::APP_CLIENT_TYPE_PUBLIC).await;
+    set(
+        &ctx,
+        &dana,
+        &SetMiniAppManifestRequest { name: format!("{word} 下書き"), ..manifest(&drafted.id, LAUNCH_URL, &[]) },
+    )
+    .await;
+    submit(&ctx, &dana, &drafted.id).await.unwrap();
+
+    let listed = store(&ctx, &eve, &word, 0, "").await.unwrap();
+    assert_eq!(ids(&listed), [second.as_str(), first.as_str()]);
+    let shown = &listed.mini_apps[0];
+    assert_eq!(
+        (shown.name.as_str(), shown.origin.as_str()),
+        (format!("{word} 日程調整").as_str(), "https://warikan.example")
+    );
+    assert_eq!(shown.developer.as_option().unwrap().id, dana.id.to_string());
+    // Ignoring case, and with `%` and `_` taken as they are.
+    assert_eq!(ids(&store(&ctx, &eve, &word.to_uppercase(), 0, "").await.unwrap()), [second.as_str(), first.as_str()]);
+    assert_eq!(ids(&store(&ctx, &eve, &format!("{word} 日程"), 0, "").await.unwrap()), [second.as_str()]);
+    assert!(store(&ctx, &eve, &format!("{word}%"), 0, "").await.unwrap().mini_apps.is_empty());
+    assert!(store(&ctx, &eve, &format!("{word}_"), 0, "").await.unwrap().mini_apps.is_empty());
+
+    // A page at a time.
+    let one = store(&ctx, &eve, &word, 1, "").await.unwrap();
+    assert_eq!(ids(&one), [second.as_str()]);
+    let next = one.page.as_option().unwrap().next_cursor.clone();
+    assert_eq!(ids(&store(&ctx, &eve, &word, 1, &next).await.unwrap()), [first.as_str()]);
+
+    // An application moderation took down is gone from the store with it.
+    ctx.dev.disable_app(Uuid::parse_str(&second).unwrap(), "spam").await.unwrap();
+    assert_eq!(ids(&store(&ctx, &eve, &word, 0, "").await.unwrap()), [first.as_str()]);
+
+    let long = "あ".repeat(51);
+    assert_eq!(store(&ctx, &eve, &long, 0, "").await.unwrap_err().reason, "QUERY_TOO_LONG");
+}
+
+#[tokio::test]
+async fn the_store_leaves_out_developers_in_a_block_either_way() {
+    let ctx = start().await;
+    let (dana, mod_) = (ctx.app.user("dana").await, ctx.app.user_with_roles("mod", &["moderator"]).await);
+    let (eve, fay, gus) = (ctx.app.user("eve").await, ctx.app.user("fay").await, ctx.app.user("gus").await);
+    let word = format!("w{}", &Uuid::now_v7().simple().to_string()[24..]);
+    let app = approved_named(&ctx, &dana, &mod_, &format!("{word} 割り勘")).await;
+
+    block(&ctx, &eve, &dana).await;
+    block(&ctx, &dana, &fay).await;
+
+    // Neither the one who blocked the developer nor the one the developer blocked finds it.
+    assert!(store(&ctx, &eve, &word, 0, "").await.unwrap().mini_apps.is_empty());
+    assert!(store(&ctx, &fay, &word, 0, "").await.unwrap().mini_apps.is_empty());
+    assert_eq!(ids(&store(&ctx, &gus, &word, 0, "").await.unwrap()), [app.as_str()]);
+    // A card someone already sent still opens: only the store leaves it out.
+    assert!(open(&ctx, &eve, &app).await.is_ok());
+}

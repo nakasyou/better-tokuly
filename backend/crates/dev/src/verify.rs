@@ -24,6 +24,8 @@ use tokuly_core::{
     prelude::*,
 };
 
+use oauth_as::store::Storage as _;
+
 use crate::{
     Dev,
     secrets::{self, SecretKind},
@@ -133,15 +135,11 @@ struct TokenLookup {
     creator_not_owner: bool,
 }
 
+/// What an OAuth access token stands for besides its record: the
+/// application, the person and the authorization behind it as they are now.
 #[derive(sqlx::FromRow)]
 struct AccessLookup {
-    access_hash: String,
-    authorization_id: Uuid,
-    user_id: Uuid,
-    app_id: Uuid,
-    scopes: Vec<String>,
-    access_expires_at: Time,
-    revoked: bool,
+    authorization_id: Option<Uuid>,
     app_active: bool,
     rate_tier: String,
     account_gone: bool,
@@ -253,49 +251,57 @@ impl Dev {
         }))
     }
 
-    /// Judges an OAuth access token against the database (they live an
-    /// hour or so: one made under the previous TOKULY_SECRET is not stored again).
-    async fn judge_access_token(&self, hashes: &[String]) -> AppResult<Judged> {
+    /// Judges an OAuth access token (without its frame) by its record in the
+    /// OAuth store and the application and person as they are now. A token
+    /// lives an hour or so: one stored under the previous TOKULY_SECRET is
+    /// not stored again.
+    async fn judge_access_token(&self, access_token: &str) -> AppResult<Judged> {
+        let record =
+            self.oauth_store().get_token(access_token).await.map_err(|e| AppError::internal(anyhow::anyhow!(e)))?;
+        let Some(record) = record else { return Ok(Judged::current(Verdict::Invalid)) };
+        let ids = (Uuid::parse_str(record.client_id.as_str()), record.subject.as_deref().map(Uuid::parse_str));
+        let (Ok(app_id), Some(Ok(user_id))) = ids else { return Ok(Judged::current(Verdict::Invalid)) };
         let row: Option<AccessLookup> = sqlx::query_as(
-            "SELECT o.access_hash, a.id AS authorization_id, a.user_id, a.app_id, o.scopes, o.access_expires_at,
-                    o.revoked_at IS NOT NULL AS revoked,
-                    p.status = 'active' AS app_active, p.rate_tier,
+            "SELECT a.id AS authorization_id, p.status = 'active' AS app_active, p.rate_tier,
                     (u.banned_at IS NOT NULL OR u.deleted_at IS NOT NULL) AS account_gone,
                     u.birthdate AS account_birthdate, u.time_zone AS account_time_zone,
                     (w.banned_at IS NOT NULL OR w.deleted_at IS NOT NULL) AS owner_gone,
                     w.birthdate AS owner_birthdate, w.time_zone AS owner_time_zone
-             FROM dev_oauth_tokens o
-             JOIN dev_authorizations a ON a.id = o.authorization_id
-             JOIN dev_apps p ON p.id = a.app_id
-             JOIN users u ON u.id = a.user_id
+             FROM dev_apps p
+             JOIN users u ON u.id = $2
              JOIN users w ON w.id = p.owner_id
-             WHERE o.access_hash = ANY($1)",
+             LEFT JOIN dev_authorizations a ON a.app_id = p.id AND a.user_id = u.id
+             WHERE p.id = $1",
         )
-        .bind(hashes)
+        .bind(app_id)
+        .bind(user_id)
         .fetch_optional(&self.core.db)
         .await?;
-        let Some(row) = row else { return Ok(Judged::current(Verdict::Invalid)) };
-        let judged = |verdict| Judged { verdict, renewed: row.access_hash != hashes[0] };
-        if row.revoked || !row.app_active || row.account_gone || row.owner_gone {
-            return Ok(judged(Verdict::Revoked));
-        }
-        if row.access_expires_at <= Utc::now() {
-            return Ok(judged(Verdict::Expired));
+        let Some(row) = row else { return Ok(Judged::current(Verdict::Revoked)) };
+        // No authorization: the person withdrew it.
+        let Some(authorization_id) =
+            row.authorization_id.filter(|_| row.app_active && !row.account_gone && !row.owner_gone)
+        else {
+            return Ok(Judged::current(Verdict::Revoked));
+        };
+        let expires_at: Time = record.expires_at.into();
+        if expires_at <= Utc::now() {
+            return Ok(Judged::current(Verdict::Expired));
         }
         // The user under the minimum age, or the application's owner (whose
         // application is then suspended, as for a suspended owner).
         if self.identity.too_young(row.account_birthdate, &row.account_time_zone)
             || self.identity.too_young(row.owner_birthdate, &row.owner_time_zone)
         {
-            return Ok(judged(Verdict::TooYoung));
+            return Ok(Judged::current(Verdict::TooYoung));
         }
-        Ok(judged(Verdict::Valid(ApiToken {
+        Ok(Judged::current(Verdict::Valid(ApiToken {
             kind: ApiTokenKind::OAuth,
-            id: row.authorization_id,
-            user_id: row.user_id,
-            app_id: Some(row.app_id),
-            scopes: Scopes::new(row.scopes),
-            expires_at: Some(row.access_expires_at),
+            id: authorization_id,
+            user_id,
+            app_id: Some(app_id),
+            scopes: Scopes::new(record.scope.iter().map(|scope| scope.as_str().to_owned())),
+            expires_at: Some(expires_at),
             rate: self.cfg.rate_tier(&row.rate_tier),
         })))
     }
@@ -306,7 +312,14 @@ impl Dev {
             // client secret...): no need to look anywhere.
             return Ok(Verdict::Invalid);
         };
-        let hashes = self.core.keys.token_hashes(token);
+        // An OAuth access token is the library's credential in our frame, and
+        // it is known by the hash of the credential: what the OAuth store keys
+        // it by, and what its revocations tell the cache to forget.
+        let credential = match kind {
+            SecretKind::Access => secrets::unwrap(SecretKind::Access, token).unwrap_or(token),
+            _ => token,
+        };
+        let hashes = self.core.keys.token_hashes(credential);
         let hash = &hashes[0];
         let key = cache_key(hash);
         // One round trip for the cached answer and the "do not trust it" marker.
@@ -318,7 +331,7 @@ impl Dev {
             return Ok(verdict);
         }
         let judged = match kind {
-            SecretKind::Access => self.judge_access_token(&hashes).await?,
+            SecretKind::Access => self.judge_access_token(credential).await?,
             _ => self.judge_token(&hashes).await?,
         };
         // Revoking forgets the answer by the stored hash: one found under
@@ -347,13 +360,11 @@ impl Dev {
 
     /// Drops the cached answers for every live access token of an application.
     pub(crate) async fn forget_app_tokens(&self, app_id: Uuid) -> AppResult<()> {
-        let hashes: Vec<String> = sqlx::query_scalar(
-            "SELECT o.access_hash FROM dev_oauth_tokens o JOIN dev_authorizations a ON a.id = o.authorization_id
-             WHERE a.app_id = $1 AND o.access_expires_at > now()",
-        )
-        .bind(app_id)
-        .fetch_all(&self.core.db)
-        .await?;
+        let hashes = self
+            .oauth_store()
+            .access_tokens_of(Some(&app_id.to_string()), None)
+            .await
+            .map_err(|e| AppError::internal(anyhow::anyhow!(e)))?;
         self.forget_tokens(&hashes).await
     }
 
@@ -365,13 +376,11 @@ impl Dev {
         .bind(user_id)
         .fetch_all(&self.core.db)
         .await?;
-        let access: Vec<String> = sqlx::query_scalar(
-            "SELECT o.access_hash FROM dev_oauth_tokens o JOIN dev_authorizations a ON a.id = o.authorization_id
-             WHERE a.user_id = $1 AND o.access_expires_at > now()",
-        )
-        .bind(user_id)
-        .fetch_all(&self.core.db)
-        .await?;
+        let access = self
+            .oauth_store()
+            .access_tokens_of(None, Some(&user_id.to_string()))
+            .await
+            .map_err(|e| AppError::internal(anyhow::anyhow!(e)))?;
         hashes.extend(access);
         self.forget_tokens(&hashes).await
     }

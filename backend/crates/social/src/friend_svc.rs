@@ -15,6 +15,7 @@ use crate::{
     requests::{RequestOutcome, RequestVia},
 };
 
+#[protovalidate_buffa::connect_impl]
 impl FriendService for Social {
     async fn send_friend_request(
         &self,

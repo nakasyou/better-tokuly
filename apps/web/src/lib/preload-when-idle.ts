@@ -1,10 +1,24 @@
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-/** The Network Information API, where the browser has it (Chromium). */
+/** The Network Information API, where the browser has it (Chromium; `type` on Android only). */
 interface Connection {
   saveData?: boolean;
   effectiveType?: string;
+  type?: string;
+}
+
+const connection = () => (navigator as { connection?: Connection }).connection;
+
+/**
+ * Whether data is likely free here: Wi-Fi or a cable, as the browser says;
+ * when it does not say (desktop Chrome, Firefox, Safari), a computer (a fine
+ * pointer that can hover) rather than a phone, which may be on mobile data.
+ */
+function unmetered(): boolean {
+  const type = connection()?.type;
+  if (type) return type === "wifi" || type === "ethernet";
+  return window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 }
 
 /** Runs `task` once the browser has nothing else to do (Safari has no idle callback: a moment later). */
@@ -30,15 +44,21 @@ function loadCode(router: AnyRouter, path: string): Promise<unknown> {
  * at a time, once per visit: a tap without a pointer resting on the link
  * first (a phone) has no "intent" to preload on, and would wait for it.
  * Only the code: the pages fetch their data when opened. Not on a connection
- * that saves data or is slow.
+ * that saves data or is slow. The pages in `heavy` (code a phone should not
+ * fetch on mobile data for a page that may never be opened) only where data
+ * is likely free (`unmetered`).
  */
-export function usePreloadWhenIdle(paths: readonly string[]): void {
+export function usePreloadWhenIdle(paths: readonly string[], heavy: readonly string[] = []): void {
   const router = useRouter();
   const key = paths.join(" ");
+  const heavyKey = heavy.join(" ");
   useEffect(() => {
-    const connection = (navigator as { connection?: Connection }).connection;
-    if (connection?.saveData || /2g/.test(connection?.effectiveType ?? "")) return;
-    const waiting = key.split(" ").filter((path) => path && !done.has(path));
+    const info = connection();
+    if (info?.saveData || /2g/.test(info?.effectiveType ?? "")) return;
+    const wanted = key
+      .split(" ")
+      .filter((path) => !heavyKey.split(" ").includes(path) || unmetered());
+    const waiting = wanted.filter((path) => path && !done.has(path));
     let cancel = () => {};
     const next = () => {
       const path = waiting.shift();
@@ -56,5 +76,5 @@ export function usePreloadWhenIdle(paths: readonly string[]): void {
     };
     next();
     return () => cancel();
-  }, [router, key]);
+  }, [router, key, heavyKey]);
 }

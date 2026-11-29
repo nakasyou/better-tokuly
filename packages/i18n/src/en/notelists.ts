@@ -131,7 +131,6 @@ export default {
     create: "Create",
     needKeyword: "Add at least one keyword",
     needList: "Choose a list",
-    needUsers: "Choose at least one person",
   },
   toast: {
     listCreated: "List created!",

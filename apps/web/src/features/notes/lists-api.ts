@@ -13,15 +13,6 @@ export const antennaClient = () => api().service(notes.AntennaService);
 
 /** Limits the server enforces, so forms can say so before asking. */
 export const LIST_LIMITS = { name: 50, description: 200, lists: 50, members: 500 } as const;
-export const ANTENNA_LIMITS = {
-  name: 30,
-  antennas: 5,
-  groups: 10,
-  words: 5,
-  exclude: 10,
-  users: 50,
-} as const;
-
 /** The lists of a person (all of them for oneself, public ones for others), in the owner's order. */
 export function useLists(userId?: string) {
   return useQuery({

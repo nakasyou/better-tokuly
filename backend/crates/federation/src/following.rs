@@ -29,6 +29,7 @@ use crate::{
     delivery::{self, Outgoing},
     documents::{self, LocalActor},
     inbox::Answer,
+    instances::covering_hosts,
     remote::{FetchError, RemoteActor, parse_address},
 };
 
@@ -95,11 +96,11 @@ impl Federation {
         let (state, blocked, hidden): (Option<String>, bool, bool) = sqlx::query_as(
             "SELECT (SELECT state FROM federation_following WHERE user_id = $1 AND actor_uri = $2),
                     EXISTS (SELECT 1 FROM federation_blocked_actors WHERE user_id = $1 AND actor_uri = $2),
-                    EXISTS (SELECT 1 FROM federation_hidden_hosts WHERE user_id = $1 AND host = $3)",
+                    EXISTS (SELECT 1 FROM federation_hidden_hosts WHERE user_id = $1 AND host = ANY($3))",
         )
         .bind(user_id)
         .bind(&actor.uri)
-        .bind(&actor.host)
+        .bind(covering_hosts(&actor.host))
         .fetch_one(&self.core.db)
         .await?;
         Ok(RemoteAccount { server_hidden: hidden, ..account_view(&self.core, actor, state.as_deref(), blocked) })
@@ -359,14 +360,7 @@ impl Federation {
         let Some(user_id) = user_id else { return Ok((StatusCode::ACCEPTED, "ignored")) };
         if accepted {
             // Someone who hides the server follows its accounts without reading them.
-            let hidden: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM federation_hidden_hosts WHERE user_id = $1 AND host = $2)",
-            )
-            .bind(user_id)
-            .bind(&signer.host)
-            .fetch_one(&mut *tx)
-            .await?;
-            if !hidden {
+            if !self.hides(&mut tx, user_id, &signer.host).await? {
                 self.timeline().add_reader(&mut tx, user_id, &signer.author()).await?;
             }
         } else {

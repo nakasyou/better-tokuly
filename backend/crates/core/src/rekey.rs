@@ -24,6 +24,19 @@ pub struct Sealed {
     pub text: bool,
     /// A column with [`Keys::token_hash`] of the plaintext, written again too.
     pub hash: Option<&'static str>,
+    /// Columns with [`Keys::token_hash`] of a credential inside the
+    /// plaintext (a sealed record that carries it), written again too.
+    pub hashes: &'static [Hashed],
+}
+
+/// A column of [`Keys::token_hash`] of a credential that the sealed
+/// plaintext holds, so that `tokuly rekey` can compute it again.
+#[derive(Debug, Clone, Copy)]
+pub struct Hashed {
+    pub column: &'static str,
+    /// The credential, read out of the plaintext; `None` when it is not
+    /// there (the row is then left as it is and counted as unopened).
+    pub credential: fn(&[u8]) -> Option<String>,
 }
 
 /// The label a column's values are sealed with.
@@ -37,7 +50,7 @@ pub enum Label {
 impl Sealed {
     /// A `bytea` column sealed with `label`.
     pub const fn bytes(table: &'static str, column: &'static str, label: &'static str) -> Self {
-        Self { table, column, label: Label::Fixed(label), text: false, hash: None }
+        Self { table, column, label: Label::Fixed(label), text: false, hash: None, hashes: &[] }
     }
 
     /// A `text` column of base64url sealed with `label`.
@@ -48,6 +61,12 @@ impl Sealed {
     /// With a column of the plaintext's keyed hash, rewritten along.
     pub const fn hashed(self, hash: &'static str) -> Self {
         Self { hash: Some(hash), ..self }
+    }
+
+    /// With columns of the keyed hashes of credentials inside the plaintext,
+    /// rewritten along.
+    pub const fn hashed_by(self, hashes: &'static [Hashed]) -> Self {
+        Self { hashes, ..self }
     }
 
     fn label_sql(&self) -> String {
@@ -65,6 +84,7 @@ pub const SEALED: &[Sealed] = &[Sealed {
     label: Label::Sql("'settings/' || section || '.' || key"),
     text: false,
     hash: None,
+    hashes: &[],
 }];
 
 /// What [`rekey`] did to one column.
@@ -115,7 +135,7 @@ struct Pass {
 
 async fn pass(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<Pass> {
     use futures::TryStreamExt as _;
-    let Sealed { table, column: name, text, hash, .. } = *column;
+    let Sealed { table, column: name, text, hash, hashes, .. } = *column;
     let stored = if text { format!("{name}::text") } else { format!("encode({name}, 'base64')") };
     let select = format!(
         "SELECT ctid::text, {label}, {stored} FROM {table} WHERE {name} IS NOT NULL",
@@ -123,7 +143,13 @@ async fn pass(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<Pass>
     );
     // Values travel as text: base64url as stored, or base64 of the bytes.
     let (new, old) = if text { ("$1", "$2") } else { ("decode($1, 'base64')", "decode($2, 'base64')") };
-    let and_hash = hash.map(|hash| format!(", {hash} = $4")).unwrap_or_default();
+    // The hash columns follow as $4, $5…: the plaintext's own, then the credentials'.
+    let and_hash: String = hash
+        .into_iter()
+        .chain(hashes.iter().map(|hashed| hashed.column))
+        .enumerate()
+        .map(|(i, hash)| format!(", {hash} = ${}", i + 4))
+        .collect();
     let update = format!("UPDATE {table} SET {name} = {new}{and_hash} WHERE ctid = $3::tid AND {name} = {old}");
     let mut pass = Pass { resealed: 0, unopened: 0, left: 0 };
     let mut rows = sqlx::query_as::<_, (String, String, String)>(sqlx::AssertSqlSafe(select)).fetch(db);
@@ -137,11 +163,19 @@ async fn pass(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<Pass>
             pass.unopened += u64::from(keys.open(&label, &sealed).is_none());
             continue;
         };
+        let Some(credentials) = hashes.iter().map(|hashed| (hashed.credential)(&plain)).collect::<Option<Vec<_>>>()
+        else {
+            pass.unopened += 1;
+            continue;
+        };
         let resealed = keys.seal(&label, &plain);
         let resealed = if text { b64url(&resealed) } else { base64_encode(&resealed) };
         let mut query = sqlx::query(sqlx::AssertSqlSafe(update.clone())).bind(resealed).bind(encoded).bind(ctid);
         if hash.is_some() {
             query = query.bind(keys.token_hash(std::str::from_utf8(&plain)?));
+        }
+        for credential in &credentials {
+            query = query.bind(keys.token_hash(credential));
         }
         match query.execute(db).await?.rows_affected() {
             0 => pass.left += 1,

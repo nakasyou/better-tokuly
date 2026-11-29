@@ -21,6 +21,12 @@ on:
   pull_request:
     types: [closed]
 
+# A newer cleanup replaces one still running instead of running beside it (one group per
+# pull request, one for the nightly run): the newer one deletes everything the older would.
+concurrency:
+  group: ci-cleanup-${{ github.event.pull_request.number || 'nightly' }}
+  cancel-in-progress: true
+
 # Nothing for the workflow; each job says what it deletes.
 permissions: {}
 

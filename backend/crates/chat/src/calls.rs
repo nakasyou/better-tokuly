@@ -18,7 +18,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use sqlx::{Postgres, Transaction};
-use tokuly_core::{analytics::AnalyticsEvent, events, outbound, prelude::*};
+use tokuly_core::{analytics::AnalyticsEvent, events, livekit::LiveKit, outbound, prelude::*};
 use tokuly_identity::{settings, users};
 use tokuly_proto::{chat as pb, common::PageInfo, identity::Audience as PrivacyAudience};
 use tokuly_social::{InteractionKind, graph};
@@ -27,7 +27,7 @@ use crate::{
     Chat,
     access::{self, Audience, Content, conversation_not_found},
     events::{CALL_ENDED, CALL_STARTED, CallEnded, CallStarted},
-    livekit::{JOIN_TOKEN_TTL, LiveKit},
+    livekit::{self, JOIN_TOKEN_TTL},
     model::{CALL, CallRow, ConversationRow, ParticipantRow, call, call_end, kind, msg, muted_now, party, request},
     notices,
     send::Draft,
@@ -163,12 +163,9 @@ async fn mark_left(tx: &mut Transaction<'_, Postgres>, call_id: Uuid, user_id: U
 /// Creates the LiveKit room of a call (or finds it there), sized for the
 /// conversation.
 async fn open_room(livekit: &LiveKit, room: &str, member_count: i32) -> AppResult<()> {
-    livekit.create_room(room, member_count.max(2) as u32).await.map_err(|e| {
-        if e.is_unauthorized() {
-            tracing::error!(error = %e, "LiveKit rejected the server's token; check TOKULY_LIVEKIT_API_KEY / _SECRET");
-        } else {
-            tracing::error!(error = %e, "LiveKit room could not be created");
-        }
+    livekit::create_room(livekit, room, member_count.max(2) as u32).await.map_err(|e| {
+        // A rejected server token is logged by the LiveKit client itself.
+        tracing::error!(error = %e, reason = %e.reason, "LiveKit room could not be created");
         AppError::unavailable("CALL_UNAVAILABLE", "calls are unavailable right now")
     })?;
     Ok(())
@@ -188,8 +185,8 @@ impl Chat {
         name: &str,
     ) -> AppResult<pb::CallCredentials> {
         Ok(pb::CallCredentials {
-            url: livekit.public_url().to_owned(),
-            token: livekit.join_token(&call.room, &user_id.to_string(), name)?,
+            url: livekit.public_url()?.to_owned(),
+            token: livekit::join_token(livekit, &call.room, &user_id.to_string(), name)?,
             room: call.room.clone(),
             expires_at: ts(now() + chrono::Duration::seconds(JOIN_TOKEN_TTL.as_secs() as i64)),
             ..Default::default()
@@ -871,7 +868,7 @@ impl Chat {
         .await?;
         let mut changed = 0;
         for call in live {
-            let identities = match livekit.list_participants(&call.room).await {
+            let identities = match livekit::connected(livekit, &call.room).await {
                 Ok(identities) => identities,
                 Err(e) => {
                     tracing::warn!(call_id = %call.id, error = %e, "call could not be reconciled with LiveKit");

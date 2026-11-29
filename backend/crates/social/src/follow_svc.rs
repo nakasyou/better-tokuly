@@ -11,6 +11,7 @@ fn parse_ids(ids: &[&str]) -> AppResult<Vec<Uuid>> {
     ids.iter().map(|id| parse_id(id)).collect()
 }
 
+#[protovalidate_buffa::connect_impl]
 impl FollowService for Social {
     async fn follow(
         &self,
@@ -210,6 +211,7 @@ impl FollowService for Social {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CircleService for Social {
     async fn list_circles(
         &self,
@@ -303,13 +305,6 @@ impl CircleService for Social {
     ) -> ServiceResult<AddCircleMembersResponse> {
         handle(async {
             let ids: Vec<&str> = request.user_ids.iter().copied().collect();
-            ensure!(
-                ids.len() <= crate::circles::MAX_IDS,
-                invalid,
-                "TOO_MANY_IDS",
-                "at most {} people at a time",
-                crate::circles::MAX_IDS
-            );
             let circle =
                 Social::add_circle_members(self, ctx.user_id()?, parse_id(request.circle_id)?, &parse_ids(&ids)?)
                     .await?;
@@ -325,13 +320,6 @@ impl CircleService for Social {
     ) -> ServiceResult<RemoveCircleMembersResponse> {
         handle(async {
             let ids: Vec<&str> = request.user_ids.iter().copied().collect();
-            ensure!(
-                ids.len() <= crate::circles::MAX_IDS,
-                invalid,
-                "TOO_MANY_IDS",
-                "at most {} people at a time",
-                crate::circles::MAX_IDS
-            );
             let circle =
                 Social::remove_circle_members(self, ctx.user_id()?, parse_id(request.circle_id)?, &parse_ids(&ids)?)
                     .await?;

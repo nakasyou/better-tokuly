@@ -130,7 +130,6 @@ export default {
     create: "作成",
     needKeyword: "キーワードを1つ以上入れてね",
     needList: "リストをえらんでね",
-    needUsers: "1人以上えらんでね",
   },
   toast: {
     listCreated: "リストを作ったよ!",

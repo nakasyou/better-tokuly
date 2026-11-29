@@ -7,6 +7,12 @@
 //! a lookalike — and the server can discard a mistyped one — without
 //! asking the database.
 //!
+//! The four OAuth credentials (access and refresh tokens, authorization and
+//! device codes) are minted by `oauth-as` as 64 hex characters: for them the
+//! prefix and checksum are a frame around the library's credential, added
+//! when it goes out ([`wrap`]) and checked and taken off when it comes back
+//! ([`unwrap`]) by the HTTP edge (`oauth_edge.rs`).
+//!
 //! Only a keyed hash of a secret is stored (`Keys::token_hash`).
 use tokuly_core::{api_tokens::API_TOKEN_PREFIX, ids::random_base62};
 
@@ -62,7 +68,24 @@ impl SecretKind {
     pub fn prefix(self) -> String {
         format!("{API_TOKEN_PREFIX}{}_", self.tag())
     }
+
+    /// Whether `oauth-as` mints the credential and this only frames it.
+    pub fn is_oauth(self) -> bool {
+        matches!(self, Self::Access | Self::Refresh | Self::Code | Self::Device)
+    }
+
+    /// Whether `body` is what goes between the prefix and the checksum.
+    fn is_body(self, body: &str) -> bool {
+        if self.is_oauth() {
+            body.len() == OAUTH_CHARS && body.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        } else {
+            body.len() == RANDOM_CHARS && body.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+    }
 }
+
+/// An `oauth-as` credential: 32 random bytes in lowercase hex.
+const OAUTH_CHARS: usize = 64;
 
 /// The CRC-32 (IEEE 802.3, the checksum GitHub-style tokens carry) of
 /// `body` in base62, padded to [`CHECKSUM_CHARS`] (62⁶ > 2³²).
@@ -70,11 +93,29 @@ fn checksum(body: &str) -> String {
     format!("{:0>CHECKSUM_CHARS$}", base62::encode(crc32fast::hash(body.as_bytes())))
 }
 
-/// A new secret of the given kind.
+fn framed(kind: SecretKind, body: &str) -> String {
+    let framed = format!("{}{body}", kind.prefix());
+    let checksum = checksum(&framed);
+    framed + &checksum
+}
+
+/// A new secret of a kind this domain mints. (The OAuth kinds are the
+/// library's; for them this makes a lookalike, which only tests want.)
 pub fn generate(kind: SecretKind) -> String {
-    let body = format!("{}{}", kind.prefix(), random_base62(RANDOM_CHARS));
-    let checksum = checksum(&body);
-    body + &checksum
+    let body = if kind.is_oauth() { hex::encode(rand::random::<[u8; 32]>()) } else { random_base62(RANDOM_CHARS) };
+    framed(kind, &body)
+}
+
+/// An `oauth-as` credential as it goes out: in the frame of `kind`. `None`
+/// when it is not one (another kind, or not the library's 64 hex characters).
+pub fn wrap(kind: SecretKind, credential: &str) -> Option<String> {
+    (kind.is_oauth() && kind.is_body(credential)).then(|| framed(kind, credential))
+}
+
+/// The `oauth-as` credential inside a presented secret of `kind`; `None`
+/// unless it is well formed and of exactly that kind.
+pub fn unwrap(kind: SecretKind, secret: &str) -> Option<&str> {
+    (kind.is_oauth() && is(secret, kind)).then(|| &secret[kind.prefix().len()..secret.len() - CHECKSUM_CHARS])
 }
 
 /// What kind of secret `secret` is, if it is well formed (prefix, length,
@@ -82,11 +123,11 @@ pub fn generate(kind: SecretKind) -> String {
 pub fn kind_of(secret: &str) -> Option<SecretKind> {
     let kind = SecretKind::ALL.into_iter().find(|kind| secret.starts_with(&kind.prefix()))?;
     let rest = &secret[kind.prefix().len()..];
-    if rest.len() != RANDOM_CHARS + CHECKSUM_CHARS || !rest.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    if rest.len() < CHECKSUM_CHARS || !rest.is_char_boundary(rest.len() - CHECKSUM_CHARS) {
         return None;
     }
-    let (body, sum) = secret.split_at(secret.len() - CHECKSUM_CHARS);
-    (checksum(body) == sum).then_some(kind)
+    let (body, sum) = rest.split_at(rest.len() - CHECKSUM_CHARS);
+    (kind.is_body(body) && checksum(&secret[..secret.len() - CHECKSUM_CHARS]) == sum).then_some(kind)
 }
 
 /// Whether `secret` is a well-formed secret of exactly this kind.
@@ -140,7 +181,8 @@ mod tests {
         for kind in SecretKind::ALL {
             let secret = generate(kind);
             assert!(secret.starts_with("tkl_"), "{secret}");
-            assert_eq!(secret.len(), kind.prefix().len() + 42);
+            let body = if kind.is_oauth() { OAUTH_CHARS } else { RANDOM_CHARS };
+            assert_eq!(secret.len(), kind.prefix().len() + body + CHECKSUM_CHARS);
             assert_eq!(kind_of(&secret), Some(kind));
             assert!(is(&secret, kind));
         }
@@ -170,6 +212,33 @@ mod tests {
         ] {
             assert_eq!(kind_of(junk), None, "{junk:?}");
         }
+    }
+
+    #[test]
+    fn oauth_credentials_are_framed_and_unframed_exactly() {
+        let credential = "0123456789abcdef".repeat(4);
+        for kind in [SecretKind::Access, SecretKind::Refresh, SecretKind::Code, SecretKind::Device] {
+            let framed = wrap(kind, &credential).unwrap();
+            assert!(framed.starts_with(&kind.prefix()));
+            assert_eq!(kind_of(&framed), Some(kind));
+            assert_eq!(unwrap(kind, &framed), Some(credential.as_str()));
+            // The frame is required: the bare credential, another kind's frame or a typo is nothing.
+            assert_eq!(unwrap(kind, &credential), None);
+            let other = if kind == SecretKind::Access { SecretKind::Refresh } else { SecretKind::Access };
+            assert_eq!(unwrap(other, &framed), None);
+            let mut typo = framed.clone().into_bytes();
+            let i = kind.prefix().len() + 5;
+            typo[i] = if typo[i] == b'a' { b'b' } else { b'a' };
+            assert_eq!(unwrap(kind, std::str::from_utf8(&typo).unwrap()), None);
+        }
+        // Only the library's shape is framed, and only for the OAuth kinds.
+        assert_eq!(wrap(SecretKind::Access, &credential.to_uppercase()), None);
+        assert_eq!(wrap(SecretKind::Access, &credential[..63]), None);
+        assert_eq!(wrap(SecretKind::Personal, &credential), None);
+        assert_eq!(unwrap(SecretKind::Personal, &generate(SecretKind::Personal)), None);
+        // An access token of the old shape (36 base62) is not one any more.
+        let old = framed(SecretKind::Access, &random_base62(RANDOM_CHARS));
+        assert_eq!(kind_of(&old), None);
     }
 
     #[test]

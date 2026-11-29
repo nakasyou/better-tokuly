@@ -41,8 +41,6 @@ const CUSTOM: i16 = CircleKind::CIRCLE_KIND_CUSTOM as i16;
 pub(crate) const MAX_CUSTOM_CIRCLES: i64 = 20;
 /// Members per circle.
 pub(crate) const MAX_MEMBERS: i64 = 1000;
-/// IDs per add / remove call.
-pub(crate) const MAX_IDS: usize = 100;
 const MAX_NAME_GRAPHEMES: usize = 30;
 const MAX_QUERY_CHARS: usize = 64;
 const MAX_PAGE: i64 = 100;
@@ -444,7 +442,6 @@ impl Social {
         circle_id: Uuid,
         user_ids: &[Uuid],
     ) -> AppResult<Circle> {
-        ensure!(user_ids.len() <= MAX_IDS, invalid, "TOO_MANY_IDS", "at most {MAX_IDS} people at a time");
         let mut wanted = user_ids.to_vec();
         wanted.sort_unstable();
         wanted.dedup();
@@ -522,7 +519,6 @@ impl Social {
         circle_id: Uuid,
         user_ids: &[Uuid],
     ) -> AppResult<Circle> {
-        ensure!(user_ids.len() <= MAX_IDS, invalid, "TOO_MANY_IDS", "at most {MAX_IDS} people at a time");
         let mut tx = self.core.db.begin().await?;
         let owned: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM circles WHERE id = $1 AND owner_id = $2 FOR UPDATE")

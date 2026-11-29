@@ -3,7 +3,9 @@ import {
   type AnyFieldMeta,
   createFormHook,
   createFormHookContexts,
+  defaultValidationLogic,
   useStore,
+  type ValidationLogicFn,
 } from "@tanstack/react-form";
 import { errorReason } from "@tokuly/api";
 import type { FormEvent, ReactNode } from "react";
@@ -63,7 +65,7 @@ function useFieldError(live: boolean, namespace: string | undefined): string | u
   // Subscribed, not read off `field.state`: a render must follow every change of the field.
   const meta: AnyFieldMeta = useStore(field.store, (state) => state.meta);
   // A refusal of the server or an async check is news whenever it comes.
-  const shown = live || tried || meta.isBlurred || meta.errorMap.onSubmit !== undefined;
+  const shown = live || tried || meta.isBlurred || meta.errorMap.onServer !== undefined;
   if (!shown) return undefined;
   for (const error of meta.errors.flat()) {
     const text = errorTextOf(error, namespace);
@@ -179,6 +181,21 @@ function FormErrors({ namespace }: Namespaced) {
   );
 }
 
+/** Resolves once no check of the form is running. */
+function settled(store: {
+  state: { isValidating: boolean };
+  subscribe(next: () => void): { unsubscribe(): void };
+}): Promise<void> {
+  if (!store.state.isValidating) return Promise.resolve();
+  return new Promise((resolve) => {
+    const watch = store.subscribe(() => {
+      if (store.state.isValidating) return;
+      watch.unsubscribe();
+      resolve();
+    });
+  });
+}
+
 /**
  * The `<form>` element: submitting runs the rules and then `onSubmit`. The
  * browser's own checks are off (`noValidate`): the rules say what is wrong,
@@ -195,24 +212,39 @@ function Form({
   children: ReactNode;
 }) {
   const form = useFormContext();
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    void form.handleSubmit();
+    // A check still running (a handle asked about a moment ago) would make TanStack Form drop
+    // this submit without a word: it is sent once the check has answered.
+    await settled(form.store);
+    // TanStack Form leaves the untouched fields unchecked when a touched one is already
+    // wrong; one press should say everything that is wrong, so those are checked too.
+    const blocked = !form.state.canSubmit;
+    await form.handleSubmit();
+    if (!blocked) return;
+    await form.validateAllFields("submit");
+    // Blocked by nothing that is still wrong (a check that has since answered): send it now.
+    if (form.state.isValid) await form.handleSubmit();
   };
   return (
-    <form id={id} onSubmit={submit} noValidate className={className}>
+    <form id={id} onSubmit={(event) => void submit(event)} noValidate className={className}>
       {children}
     </form>
   );
 }
 
-/** The submit button: busy while submitting, off while a rule is broken or a check runs. */
+/**
+ * The submit button: busy while submitting, off while a check runs, and
+ * after a submit was tried, while a rule is still broken. Before that it
+ * stays on: pressing it shows what is wrong (an error waits for its field to
+ * be left), where a button turned off would not say why.
+ */
 function SubmitButton({ disabled, ...props }: Omit<ButtonProps, "type" | "loading">) {
   const form = useFormContext();
-  const [submitting, canSubmit, validating] = useStore(form.store, (state) => [
+  const [submitting, blocked, validating] = useStore(form.store, (state) => [
     state.isSubmitting,
-    state.canSubmit,
+    state.submissionAttempts > 0 && !state.canSubmit,
     state.isValidating,
   ]);
   return (
@@ -220,7 +252,7 @@ function SubmitButton({ disabled, ...props }: Omit<ButtonProps, "type" | "loadin
       {...props}
       type="submit"
       loading={submitting}
-      disabled={disabled || !canSubmit || validating}
+      disabled={disabled || blocked || validating}
     />
   );
 }
@@ -235,7 +267,7 @@ function FormError({ error }: { error: string | null | undefined }) {
   );
 }
 
-export const { useAppForm, withForm } = createFormHook({
+const hook = createFormHook({
   fieldContext,
   formContext,
   fieldComponents: {
@@ -247,6 +279,27 @@ export const { useAppForm, withForm } = createFormHook({
   },
   formComponents: { Form, SubmitButton },
 });
+
+/**
+ * form-core's own order of checks, except that leaving a field keeps a
+ * server's refusal (`refuseFields`, its `onServer` error): form-core 1.33.5
+ * clears it on a blur as on a change, so the refusal would go before
+ * anything was fixed.
+ */
+export const refusalsStay: ValidationLogicFn = (props) =>
+  defaultValidationLogic({
+    ...props,
+    runValidation: (run) =>
+      props.runValidation(
+        props.event.type === "blur"
+          ? { ...run, validators: run.validators.filter((each) => each?.cause !== "server") }
+          : run,
+      ),
+  });
+
+export const useAppForm: typeof hook.useAppForm = (options) =>
+  hook.useAppForm({ validationLogic: refusalsStay, ...options });
+export const { withForm } = hook;
 
 export { FormError, FormTextField, useFieldContext };
 
@@ -265,8 +318,14 @@ interface RefusableForm<Name extends string> {
 
 /**
  * Puts a refusal of the server under the field it is about (`fieldOf`
- * reason → field), where it stays until that field is changed. Returns the
- * text to show for the whole form instead when no field takes the reason.
+ * reason → field), where it stays until that field's value changes (or the
+ * form is sent again, which asks the server anew). Returns the text to show
+ * for the whole form instead when no field takes the reason.
+ *
+ * It is the field's `onServer` error, which form-core clears on a change and
+ * a submit of a field with a rule (`fieldOf` names only such fields);
+ * `refusalsStay` keeps it on a blur. (An `onSubmit` one would go on a blur
+ * too.)
  */
 export function refuseFields<Name extends string>(
   form: RefusableForm<Name>,
@@ -279,7 +338,7 @@ export function refuseFields<Name extends string>(
   if (!field || !reason) return errorMessage(error, { namespace });
   form.setFieldMeta(field, (meta) => ({
     ...meta,
-    errorMap: { ...meta.errorMap, onSubmit: reason },
+    errorMap: { ...meta.errorMap, onServer: reason },
   }));
   return undefined;
 }

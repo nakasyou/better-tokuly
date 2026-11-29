@@ -48,6 +48,7 @@ pub mod settings;
 pub mod storage;
 pub mod subject;
 pub mod telemetry;
+pub mod text;
 pub mod time;
 pub mod validation;
 

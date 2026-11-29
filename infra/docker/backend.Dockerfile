@@ -6,6 +6,8 @@
 
 ARG BUF_VERSION=1.75.0
 ARG CARGO_CHEF_VERSION=0.1.78
+# The version tools/ci/third-party-notices.sh pins (it uses this one when it finds it).
+ARG CARGO_ABOUT_VERSION=0.9.3
 
 FROM bufbuild/buf:${BUF_VERSION} AS buf
 
@@ -21,6 +23,13 @@ RUN rustup toolchain install && rustc --version
 RUN cargo install cargo-chef --version "${CARGO_CHEF_VERSION}" --locked
 # The proto crate shells out to `buf build` at compile time.
 COPY --from=buf /usr/local/bin/buf /usr/local/bin/buf
+
+# cargo-about for the third-party notices, in a stage of its own so that installing it is
+# cached apart from the toolchain and the build.
+FROM toolchain AS about
+ARG CARGO_ABOUT_VERSION
+# The binary is behind the `cli` feature (without it, nothing is installed and the copy below fails).
+RUN cargo install cargo-about --version "${CARGO_ABOUT_VERSION}" --locked --features cli
 
 # The build is split into layers that change at different rates, so that a
 # layer cache (CI keeps one in the registry) skips what did not change:
@@ -68,6 +77,12 @@ RUN find crates/proto /src/proto /src/buf.yaml /src/buf.lock -exec touch -d @0 {
  && cargo build --profile "$PROFILE" --locked -p tokuly-server \
  && install -m 0755 "target/$PROFILE/tokuly" /usr/local/bin/tokuly
 
+# Every Rust crate in the binary, its licence and where its source is: the crates are all
+# here already.
+COPY --from=about /usr/local/cargo/bin/cargo-about /usr/local/cargo/bin/
+COPY tools/ci/third-party-notices.sh /src/tools/ci/
+RUN /src/tools/ci/third-party-notices.sh /THIRD-PARTY-NOTICES.html
+
 # Static ffmpeg/ffprobe (libx264, SVT-AV1, Opus...) for the media pipeline.
 # This build of FFmpeg is GPL-3.0-or-later (--enable-gpl --enable-version3,
 # with x264 and x265). The server only runs it as a separate program, so
@@ -88,6 +103,8 @@ RUN apt-get update \
  && install -d -o tokuly -g tokuly /recordings
 COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 COPY --from=build /usr/local/bin/tokuly /usr/local/bin/tokuly
+COPY --from=build /THIRD-PARTY-NOTICES.html /usr/share/doc/tokuly/
+COPY LICENSE docs/third-party.md /usr/share/doc/tokuly/
 USER tokuly
 WORKDIR /var/lib/tokuly
 ENV TOKULY_LOG_FORMAT=json

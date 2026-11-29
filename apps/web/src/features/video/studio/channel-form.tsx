@@ -1,12 +1,16 @@
+import { useStore } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { common, media, video } from "@tokuly/api";
-import { Check, ImagePlus, Plus, Star, Trash2, X } from "lucide-react";
+import { ImagePlus, Plus, Star, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import type * as v from "valibot";
+import { type HandleCheck, HandleField, useHandleValidators } from "#/components/handle-field";
 import { Button } from "#/components/ui/button";
 import { Dialog } from "#/components/ui/dialog";
-import { TextArea, TextField } from "#/components/ui/field";
+import { TextField } from "#/components/ui/field";
+import { reasonOf, refuseFields, useAppForm } from "#/components/ui/form";
 import { EmptyState, Page, Skeleton } from "#/components/ui/page";
 import { SelectField } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
@@ -15,10 +19,18 @@ import { errorMessage } from "#/lib/errors";
 import { uploadAndProcess } from "#/lib/upload";
 import { useTranslation } from "#/lib/use-translation";
 import { channelClient, useMyChannels, videoKeys } from "../api";
+import {
+  CHANNEL_LINKS_MAX,
+  CHANNEL_NAME_MAX,
+  channelDescriptionRule,
+  channelNameRule,
+  LINK_TITLE_MAX,
+  linkTitleRule,
+  linkUrlRule,
+} from "./rules";
 import { FormSection, selectStudioChannel } from "./shared";
 import { useSetDefaultChannel } from "./studio-home";
 
-const MAX_LINKS = 5;
 const NO_TRAILER = "none";
 
 interface ArtDraft {
@@ -69,46 +81,43 @@ export function EditChannelScreen({ channelId }: { channelId: string }) {
   );
 }
 
+/** Which field a refusal of the server belongs under (a link's row is not said: those show as a toast). */
+const FIELD_OF_REASON = {
+  CHANNEL_NAME_INVALID: "name",
+  HANDLE_INVALID: "handle",
+  HANDLE_RESERVED: "handle",
+  HANDLE_TAKEN: "handle",
+  CHANNEL_DESCRIPTION_TOO_LONG: "description",
+} as const;
+
+/** Whether a channel handle is free (channels have a namespace of their own): the reason it is not. */
+const channelHandle: HandleCheck = async (handle, signal) => {
+  const result = await channelClient().checkChannelHandle({ handle }, { signal });
+  return result.available ? undefined : result.reason || "HANDLE_INVALID";
+};
+
+/** A link row's rule, unless the whole row is left empty (it is then dropped, not sent). */
+const linkPart =
+  (rule: v.GenericSchema, other: "title" | "url", index: number) =>
+  ({
+    value,
+    fieldApi,
+  }: {
+    value: string;
+    fieldApi: { form: { getFieldValue(name: `links[${number}].${"title" | "url"}`): string } };
+  }) =>
+    !value.trim() && !fieldApi.form.getFieldValue(`links[${index}].${other}`).trim()
+      ? undefined
+      : reasonOf(rule, value);
+
 function ChannelForm({ channel }: { channel?: video.Channel }) {
   const { t } = useTranslation("video");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const summary = channel?.summary;
-  const [name, setName] = useState(summary?.name ?? "");
-  const [handle, setHandle] = useState(summary?.handle ?? "");
-  const [description, setDescription] = useState(channel?.description ?? "");
-  const [links, setLinks] = useState(
-    () => channel?.links.map((link) => ({ title: link.title, url: link.url })) ?? [],
-  );
-  const [icon, setIcon] = useState<ArtDraft>({ url: summary?.icon?.url ?? "", uploading: false });
-  const [banner, setBanner] = useState<ArtDraft>({
-    url: channel?.banner?.url ?? "",
-    uploading: false,
-  });
-  const [trailer, setTrailer] = useState(channel?.trailerVideoId || NO_TRAILER);
   const [deleting, setDeleting] = useState(false);
   const setDefault = useSetDefaultChannel();
-
-  // The handle is checked while it is typed, a moment after the last key.
-  const [checked, setChecked] = useState(handle);
-  useEffect(() => {
-    const timer = setTimeout(() => setChecked(handle.trim()), 350);
-    return () => clearTimeout(timer);
-  }, [handle]);
-  const handleChanged = handle.trim().toLowerCase().replace(/^@/, "") !== (summary?.handle ?? "");
-  const availability = useQuery({
-    queryKey: ["video", "handle-check", checked],
-    queryFn: () => channelClient().checkChannelHandle({ handle: checked }),
-    enabled: checked.length > 0 && handleChanged,
-    staleTime: 10_000,
-  });
-  const settled =
-    checked === handle.trim() && availability.data !== undefined && !availability.isFetching;
-  const handleError =
-    handleChanged && settled && !availability.data.available
-      ? t(`studio.channel.handle.${availability.data.reason || "HANDLE_INVALID"}`)
-      : undefined;
-  const handleOk = handleChanged && settled && availability.data.available;
+  const handle = useHandleValidators(summary?.handle, channelHandle);
 
   const publicVideos = useQuery({
     queryKey: videoKeys.channelVideos(
@@ -121,245 +130,278 @@ function ChannelForm({ channel }: { channel?: video.Channel }) {
     enabled: Boolean(summary),
   });
 
-  const save = useMutation({
-    mutationFn: async () => {
-      const cleanLinks = links
+  const form = useAppForm({
+    defaultValues: {
+      name: summary?.name ?? "",
+      handle: summary?.handle ?? "",
+      description: channel?.description ?? "",
+      links: channel?.links.map((link) => ({ title: link.title, url: link.url })) ?? [],
+      icon: { url: summary?.icon?.url ?? "", uploading: false } as ArtDraft,
+      banner: { url: channel?.banner?.url ?? "", uploading: false } as ArtDraft,
+      trailer: channel?.trailerVideoId || NO_TRAILER,
+    },
+    onSubmit: async ({ value, formApi }) => {
+      const links = value.links
         .map((link) => ({ title: link.title.trim(), url: link.url.trim() }))
-        .filter((link) => link.url);
-      if (channel && summary) {
-        const response = await channelClient().updateChannel({
-          channelId: summary.id,
-          name: name.trim(),
-          handle: handleChanged ? handle.trim() : undefined,
-          description: description.trim(),
-          iconAssetId: icon.assetId,
-          bannerAssetId: banner.assetId,
-          links: { links: cleanLinks },
-          trailerVideoId: trailer === NO_TRAILER ? "" : trailer,
-        });
-        return response.channel;
+        .filter((link) => link.title || link.url);
+      try {
+        if (channel && summary) {
+          await channelClient().updateChannel({
+            channelId: summary.id,
+            name: value.name.trim(),
+            handle: value.handle !== summary.handle ? value.handle : undefined,
+            description: value.description.trim(),
+            iconAssetId: value.icon.assetId,
+            bannerAssetId: value.banner.assetId,
+            links: { links },
+            trailerVideoId: value.trailer === NO_TRAILER ? "" : value.trailer,
+          });
+          toast.success(t("studio.channel.saved"));
+        } else {
+          const response = await channelClient().createChannel({
+            name: value.name.trim(),
+            handle: value.handle,
+            description: value.description.trim(),
+            iconAssetId: value.icon.assetId ?? "",
+            bannerAssetId: value.banner.assetId ?? "",
+            links,
+          });
+          toast.success(t("studio.channel.created"));
+          if (response.channel?.summary) selectStudioChannel(response.channel.summary.id);
+        }
+        void queryClient.invalidateQueries({ queryKey: videoKeys.channels });
+        void navigate({ to: "/studio" });
+      } catch (error) {
+        const text = refuseFields(formApi, error, FIELD_OF_REASON, "video");
+        if (text) toast.error(text);
       }
-      const response = await channelClient().createChannel({
-        name: name.trim(),
-        handle: handle.trim(),
-        description: description.trim(),
-        iconAssetId: icon.assetId ?? "",
-        bannerAssetId: banner.assetId ?? "",
-        links: cleanLinks,
-      });
-      return response.channel;
     },
-    onSuccess: (saved) => {
-      void queryClient.invalidateQueries({ queryKey: videoKeys.channels });
-      if (channel) {
-        toast.success(t("studio.channel.saved"));
-      } else {
-        toast.success(t("studio.channel.created"));
-        if (saved?.summary) selectStudioChannel(saved.summary.id);
-      }
-      void navigate({ to: "/studio" });
-    },
-    onError: (error) => toast.error(errorMessage(error, { namespace: "video" })),
   });
-
-  const busy = icon.uploading || banner.uploading;
-  const canSave =
-    name.trim().length > 0 &&
-    handle.trim().length >= 3 &&
-    !handleError &&
-    !busy &&
-    (!handleChanged || handleOk);
+  const [links, uploading, trailer] = useStore(form.store, (state) => [
+    state.values.links,
+    state.values.icon.uploading || state.values.banner.uploading,
+    state.values.trailer,
+  ]);
 
   return (
-    <form
-      className="flex flex-col gap-5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSave) save.mutate();
-      }}
-    >
-      {!channel && (
-        <p className="px-1 text-sm leading-relaxed text-ink-soft">{t("studio.channel.newLead")}</p>
-      )}
-
-      <FormSection title={t("studio.channel.basics")}>
-        <TextField
-          label={t("studio.channel.name")}
-          value={name}
-          maxLength={50}
-          placeholder={t("studio.channel.namePlaceholder")}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <TextField
-          label={t("studio.channel.handleLabel")}
-          value={handle}
-          maxLength={25}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder="yuru_games"
-          hint={handleOk ? t("studio.channel.handle.available") : t("studio.channel.handle.hint")}
-          error={handleError}
-          trailing={
-            handleChanged && handle.trim() ? (
-              settled ? (
-                handleOk && <Check className="mr-2 size-5 text-success" aria-hidden />
-              ) : (
-                <Spinner className="mr-2 size-4 text-ink-faint" />
-              )
-            ) : undefined
-          }
-          onChange={(event) => setHandle(event.target.value.replace(/\s/g, ""))}
-        />
-        <TextArea
-          label={t("studio.channel.description")}
-          value={description}
-          maxLength={1000}
-          placeholder={t("studio.channel.descriptionPlaceholder")}
-          onChange={(event) => setDescription(event.target.value)}
-        />
-      </FormSection>
-
-      <FormSection title={t("studio.channel.art")} lead={t("studio.channel.artLead")}>
-        <div className="flex flex-col gap-4 sm:flex-row">
-          <ArtField
-            label={t("studio.channel.icon")}
-            shape="icon"
-            purpose={media.AssetPurpose.CHANNEL_ICON}
-            draft={icon}
-            onChange={setIcon}
-          />
-          <ArtField
-            label={t("studio.channel.banner")}
-            shape="banner"
-            purpose={media.AssetPurpose.CHANNEL_BANNER}
-            draft={banner}
-            onChange={setBanner}
-          />
-        </div>
-      </FormSection>
-
-      <FormSection title={t("studio.channel.links")} lead={t("studio.channel.linksLead")}>
-        {links.map((link, index) => (
-          <div key={index} className="flex items-start gap-2">
-            <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
-              <TextField
-                aria-label={t("studio.channel.linkTitle")}
-                value={link.title}
-                maxLength={30}
-                placeholder={t("studio.channel.linkTitle")}
-                onChange={(event) =>
-                  setLinks(
-                    links.map((entry, at) =>
-                      at === index ? { ...entry, title: event.target.value } : entry,
-                    ),
-                  )
-                }
-              />
-              <TextField
-                aria-label={t("studio.channel.linkUrl")}
-                value={link.url}
-                maxLength={500}
-                type="url"
-                inputMode="url"
-                placeholder="https://"
-                onChange={(event) =>
-                  setLinks(
-                    links.map((entry, at) =>
-                      at === index ? { ...entry, url: event.target.value } : entry,
-                    ),
-                  )
-                }
-              />
-            </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("studio.channel.removeLink")}
-              onClick={() => setLinks(links.filter((_, at) => at !== index))}
-            >
-              <X className="size-5" />
-            </Button>
-          </div>
-        ))}
-        {links.length < MAX_LINKS && (
-          <Button
-            variant="secondary"
-            className="self-start"
-            icon={<Plus className="size-4" />}
-            onClick={() => setLinks([...links, { title: "", url: "" }])}
-          >
-            {t("studio.channel.addLink")}
-          </Button>
-        )}
-      </FormSection>
-
-      {channel && summary && (
-        <FormSection title={t("studio.channel.featured")} lead={t("studio.channel.featuredLead")}>
-          <SelectField
-            label={t("studio.channel.trailer")}
-            value={trailer}
-            onChange={setTrailer}
-            options={[
-              { value: NO_TRAILER, label: t("studio.channel.noTrailer") },
-              ...(publicVideos.data?.videos ?? [])
-                .filter((entry) => entry.visibility === common.Visibility.PUBLIC)
-                .map((entry) => ({ value: entry.shortId, label: entry.title })),
-              // A trailer set earlier stays selectable even when it is not among the newest fifty.
-              ...(trailer !== NO_TRAILER &&
-              !publicVideos.data?.videos.some((entry) => entry.shortId === trailer)
-                ? [{ value: trailer, label: trailer }]
-                : []),
-            ]}
-          />
-          {!channel.viewer?.isDefault && (
-            <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-2 p-3">
-              <p className="min-w-0 flex-1 text-sm leading-relaxed text-ink-soft">
-                {t("studio.channel.defaultLead")}
-              </p>
-              <Button
-                variant="secondary"
-                icon={<Star className="size-4" />}
-                loading={setDefault.isPending}
-                onClick={() => setDefault.mutate(summary.id)}
-              >
-                {t("studio.channel.makeDefault")}
-              </Button>
-            </div>
-          )}
-        </FormSection>
-      )}
-
-      <div className="flex justify-end">
-        <Button type="submit" size="lg" disabled={!canSave} loading={save.isPending}>
-          {channel ? t("actions.save") : t("studio.channel.create")}
-        </Button>
-      </div>
-
-      {channel && summary && (
-        <section className="rounded-card border-2 border-dashed border-danger p-4">
-          <h2 className="font-black text-danger">{t("studio.channel.dangerTitle")}</h2>
-          <p className="mt-1 text-sm leading-relaxed text-ink-soft">
-            {t("studio.channel.dangerLead")}
+    <form.AppForm>
+      <form.Form className="flex flex-col gap-5">
+        {!channel && (
+          <p className="px-1 text-sm leading-relaxed text-ink-soft">
+            {t("studio.channel.newLead")}
           </p>
-          <Button
-            variant="danger"
-            className="mt-3"
-            icon={<Trash2 className="size-4" />}
-            onClick={() => setDeleting(true)}
-          >
-            {t("studio.channel.delete")}
-          </Button>
-          <DeleteChannelDialog
-            open={deleting}
-            onOpenChange={setDeleting}
-            channelId={summary.id}
-            handle={summary.handle}
-            name={summary.name}
-          />
-        </section>
-      )}
-    </form>
+        )}
+
+        <FormSection title={t("studio.channel.basics")}>
+          <form.AppField name="name" validators={{ onChange: channelNameRule }}>
+            {(field) => (
+              <field.TextField
+                live
+                namespace="video"
+                label={t("studio.channel.name")}
+                maxLength={CHANNEL_NAME_MAX}
+                placeholder={t("studio.channel.namePlaceholder")}
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="handle" validators={handle.validators}>
+            {() => (
+              <HandleField
+                label={t("studio.channel.handleLabel")}
+                hint={t("studio.channel.handle.hint")}
+                availableHint={t("studio.channel.handle.available")}
+                available={handle.available}
+                autoComplete="off"
+                placeholder="yuru_games"
+                namespace="video"
+              />
+            )}
+          </form.AppField>
+          <form.AppField name="description" validators={{ onChange: channelDescriptionRule }}>
+            {(field) => (
+              <field.TextArea
+                live
+                namespace="video"
+                label={t("studio.channel.description")}
+                placeholder={t("studio.channel.descriptionPlaceholder")}
+              />
+            )}
+          </form.AppField>
+        </FormSection>
+
+        <FormSection title={t("studio.channel.art")} lead={t("studio.channel.artLead")}>
+          <div className="flex flex-col gap-4 sm:flex-row">
+            <form.AppField name="icon">
+              {(field) => (
+                <field.Control>
+                  {(icon: ArtDraft, change) => (
+                    <ArtField
+                      label={t("studio.channel.icon")}
+                      shape="icon"
+                      purpose={media.AssetPurpose.CHANNEL_ICON}
+                      draft={icon}
+                      onChange={change}
+                    />
+                  )}
+                </field.Control>
+              )}
+            </form.AppField>
+            <form.AppField name="banner">
+              {(field) => (
+                <field.Control>
+                  {(banner: ArtDraft, change) => (
+                    <ArtField
+                      label={t("studio.channel.banner")}
+                      shape="banner"
+                      purpose={media.AssetPurpose.CHANNEL_BANNER}
+                      draft={banner}
+                      onChange={change}
+                    />
+                  )}
+                </field.Control>
+              )}
+            </form.AppField>
+          </div>
+        </FormSection>
+
+        <FormSection title={t("studio.channel.links")} lead={t("studio.channel.linksLead")}>
+          <form.AppField name="links" mode="array">
+            {(list) => (
+              <>
+                {links.map((_, index) => (
+                  <div key={index} className="flex items-start gap-2">
+                    <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                      <form.AppField
+                        name={`links[${index}].title`}
+                        validators={{
+                          onChangeListenTo: [`links[${index}].url`],
+                          onChange: linkPart(linkTitleRule, "url", index),
+                        }}
+                      >
+                        {(field) => (
+                          <field.TextField
+                            namespace="video"
+                            aria-label={t("studio.channel.linkTitle")}
+                            maxLength={LINK_TITLE_MAX}
+                            placeholder={t("studio.channel.linkTitle")}
+                          />
+                        )}
+                      </form.AppField>
+                      <form.AppField
+                        name={`links[${index}].url`}
+                        validators={{
+                          onChangeListenTo: [`links[${index}].title`],
+                          onChange: linkPart(linkUrlRule, "title", index),
+                        }}
+                      >
+                        {(field) => (
+                          <field.TextField
+                            namespace="video"
+                            aria-label={t("studio.channel.linkUrl")}
+                            type="url"
+                            inputMode="url"
+                            placeholder="https://"
+                          />
+                        )}
+                      </form.AppField>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t("studio.channel.removeLink")}
+                      onClick={() => list.removeValue(index)}
+                    >
+                      <X className="size-5" />
+                    </Button>
+                  </div>
+                ))}
+                {links.length < CHANNEL_LINKS_MAX && (
+                  <Button
+                    variant="secondary"
+                    className="self-start"
+                    icon={<Plus className="size-4" />}
+                    onClick={() => list.pushValue({ title: "", url: "" })}
+                  >
+                    {t("studio.channel.addLink")}
+                  </Button>
+                )}
+              </>
+            )}
+          </form.AppField>
+        </FormSection>
+
+        {channel && summary && (
+          <FormSection title={t("studio.channel.featured")} lead={t("studio.channel.featuredLead")}>
+            <form.AppField name="trailer">
+              {(field) => (
+                <SelectField
+                  label={t("studio.channel.trailer")}
+                  value={trailer}
+                  onChange={field.handleChange}
+                  options={[
+                    { value: NO_TRAILER, label: t("studio.channel.noTrailer") },
+                    ...(publicVideos.data?.videos ?? [])
+                      .filter((entry) => entry.visibility === common.Visibility.PUBLIC)
+                      .map((entry) => ({ value: entry.shortId, label: entry.title })),
+                    // A trailer set earlier stays selectable even when it is not among the newest fifty.
+                    ...(trailer !== NO_TRAILER &&
+                    !publicVideos.data?.videos.some((entry) => entry.shortId === trailer)
+                      ? [{ value: trailer, label: trailer }]
+                      : []),
+                  ]}
+                />
+              )}
+            </form.AppField>
+            {!channel.viewer?.isDefault && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-2 p-3">
+                <p className="min-w-0 flex-1 text-sm leading-relaxed text-ink-soft">
+                  {t("studio.channel.defaultLead")}
+                </p>
+                <Button
+                  variant="secondary"
+                  icon={<Star className="size-4" />}
+                  loading={setDefault.isPending}
+                  onClick={() => setDefault.mutate(summary.id)}
+                >
+                  {t("studio.channel.makeDefault")}
+                </Button>
+              </div>
+            )}
+          </FormSection>
+        )}
+
+        <div className="flex justify-end">
+          {/* An image still uploading would be left out of what is saved. */}
+          <form.SubmitButton size="lg" disabled={uploading}>
+            {channel ? t("actions.save") : t("studio.channel.create")}
+          </form.SubmitButton>
+        </div>
+
+        {channel && summary && (
+          <section className="rounded-card border-2 border-dashed border-danger p-4">
+            <h2 className="font-black text-danger">{t("studio.channel.dangerTitle")}</h2>
+            <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+              {t("studio.channel.dangerLead")}
+            </p>
+            <Button
+              variant="danger"
+              className="mt-3"
+              icon={<Trash2 className="size-4" />}
+              onClick={() => setDeleting(true)}
+            >
+              {t("studio.channel.delete")}
+            </Button>
+            <DeleteChannelDialog
+              open={deleting}
+              onOpenChange={setDeleting}
+              channelId={summary.id}
+              handle={summary.handle}
+              name={summary.name}
+            />
+          </section>
+        )}
+      </form.Form>
+    </form.AppForm>
   );
 }
 

@@ -197,6 +197,7 @@ struct SearchRow {
     verified: bool,
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ProfileService for Identity {
     async fn get_profile(
         &self,
@@ -226,7 +227,6 @@ impl ProfileService for Identity {
     ) -> ServiceResult<BatchGetUsersResponse> {
         handle(async {
             let ids: Vec<Uuid> = request.user_ids.iter().map(|id| parse_id(id)).collect::<AppResult<_>>()?;
-            ensure!(ids.len() <= 200, invalid, "TOO_MANY_IDS", "at most 200 users per request");
             let users = users::summaries_ordered(&self.core, &ids).await?;
             ok(BatchGetUsersResponse { users, ..Default::default() })
         })

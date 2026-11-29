@@ -1,5 +1,13 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import { type Account, expect as baseExpect, befriend, createAccount, rpc, test } from "./support";
+import {
+  type Account,
+  expect as baseExpect,
+  befriend,
+  createAccount,
+  rpc,
+  signInAs,
+  test,
+} from "./support";
 
 // Each step waits for a column's code and its first page: on a busy machine that takes a while.
 test.describe.configure({ timeout: 120_000 });
@@ -261,20 +269,24 @@ test.describe("on a wide screen", () => {
       .toBe(0);
     const badge = page.locator('nav[aria-label="main"] a[href="/chat"]').first();
     await expect(badge).not.toContainText(/\d/);
-    // What the app counts by itself as messages arrive: the server's totals stay out of it (asked
-    // a moment before a column has marked its message read, they would count it).
-    for (const call of ["MarkRead", "GetUnreadCounts"]) {
-      await page.route(`**/api/${CONVERSATIONS}/${call}`, () => new Promise<void>(() => {}));
-    }
+    // From here on the chat entry must never show a count, not even for a moment: neither the app's
+    // own count nor the server's totals (asked before a column has marked its message read).
+    await badge.evaluate((link) => {
+      const seen = window as unknown as { countShown?: string };
+      new MutationObserver(() => {
+        if (/\d/.test(link.textContent ?? "")) seen.countShown = link.textContent ?? "";
+      }).observe(link, { subtree: true, childList: true, characterData: true });
+    });
 
     // A message in each column: each column reads its own as it comes.
     await say(request, friends[1] as Account, conversations[1] as string, "右の列にとどいた？");
     await expect(columns.nth(1).getByText("右の列にとどいた？")).toBeVisible();
     await say(request, friends[0] as Account, conversations[0] as string, "左の列にも！");
     await expect(columns.nth(0).getByText("左の列にも！")).toBeVisible();
-    await page.waitForTimeout(500);
-    await expect(badge).not.toContainText(/\d/);
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.waitForTimeout(1_500);
+    expect(
+      await page.evaluate(() => (window as { countShown?: string }).countShown),
+    ).toBeUndefined();
   });
 
   test("a conversation column scrolled out of view reads nothing until it is scrolled back", async ({
@@ -332,6 +344,142 @@ test.describe("on a wide screen", () => {
     await chat.scrollIntoViewIfNeeded();
     await expect(chat).toBeInViewport({ ratio: 0.5 });
     await expect.poll(unread).toBe(0);
+  });
+
+  test("the same conversation in two columns stays open for the other person while one scrolls away", async ({
+    page,
+    request,
+    me,
+    browser,
+  }, testInfo) => {
+    const friend = await createAccount(request, "aoi");
+    await befriend(request, me, friend);
+    const { conversation } = await rpc<{ conversation: { id: string } }>(
+      request,
+      `${CONVERSATIONS}/OpenDirect`,
+      { userId: friend.userId },
+      me,
+    );
+    // The conversation twice, then two timelines: scrolled to the last, the first column leaves.
+    const chat = (id: string) => ({
+      id,
+      kind: "chat-conversation",
+      params: { conversationId: conversation.id },
+      title: "",
+      width: 360,
+    });
+    const filler = (kind: string) => ({ id: kind, kind, params: {}, title: "", width: 360 });
+    const layout = {
+      enabled: true,
+      columns: [chat("left"), chat("right"), filler("notes-home"), filler("notes-global")],
+    };
+    await page.addInitScript(([key, value]) => window.localStorage.setItem(key, value), [
+      `tokuly.deck.${me.userId}`,
+      JSON.stringify(layout),
+    ] as const);
+    await page.goto("/deck");
+    const left = page.locator('[data-deck-column="left"]');
+    const right = page.locator('[data-deck-column="right"]');
+    await expect(left).toBeInViewport({ ratio: 0.5 });
+    await expect(right).toBeInViewport({ ratio: 0.5 });
+
+    // The other person sees the conversation is open here.
+    const context = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+      locale: "ja-JP",
+      viewport: testInfo.project.use.viewport,
+    });
+    const theirs = await context.newPage();
+    await signInAs(theirs, friend);
+    await theirs.goto(`/chat/${conversation.id}`);
+    const subtitle = theirs.getByTestId("conversation-subtitle");
+    await expect(subtitle).toHaveText("いまトークを見てるよ");
+
+    // One column scrolls away; the other still shows it, so it stays open.
+    await page.locator('[data-deck-column="notes-global"]').scrollIntoViewIfNeeded();
+    await expect(left).not.toBeInViewport({ ratio: 0.5 });
+    await expect(right).toBeInViewport({ ratio: 0.5 });
+    await theirs.waitForTimeout(2_000);
+    await expect(subtitle).toHaveText("いまトークを見てるよ");
+    await context.close();
+  });
+
+  test("a note linked in a chat message opens inside the conversation's column; another site in a new tab", async ({
+    page,
+    request,
+    me,
+  }) => {
+    const friend = await friendOf(request, me);
+    const { note } = await rpc<{ note: { id: string } }>(
+      request,
+      `${NOTES}/CreateNote`,
+      { text: "メッセージから開くノート", visibility: "VISIBILITY_FRIENDS" },
+      friend,
+    );
+    const { conversation } = await rpc<{ conversation: { id: string } }>(
+      request,
+      `${CONVERSATIONS}/OpenDirect`,
+      { userId: friend.userId },
+      me,
+    );
+    const layout = {
+      enabled: true,
+      columns: [
+        {
+          id: "chat",
+          kind: "chat-conversation",
+          params: { conversationId: conversation.id },
+          title: "",
+          width: 400,
+        },
+      ],
+    };
+    await page.addInitScript(([key, value]) => window.localStorage.setItem(key, value), [
+      `tokuly.deck.${me.userId}`,
+      JSON.stringify(layout),
+    ] as const);
+    await page.context().route("https://example.com/**", (route) => route.fulfill({ body: "ok" }));
+    await page.goto("/deck");
+    const origin = new URL(page.url()).origin;
+    await say(
+      request,
+      friend,
+      conversation.id,
+      `これ見て ${origin}/notes/${note.id} と https://example.com/ と ${origin}/map`,
+    );
+    const chat = page.locator('[data-deck-column="chat"]');
+
+    // Another site: a new tab, the deck stays.
+    const external = chat.getByRole("link", { name: "https://example.com/" });
+    await expect(external).toHaveAttribute("target", "_blank");
+    const popup = page.waitForEvent("popup");
+    await external.click();
+    await (await popup).close();
+    await expect(page).toHaveURL(/\/deck$/);
+
+    // With Ctrl or Cmd held, the browser's: the note in a new tab, the deck stays.
+    const noteLink = chat.getByRole("link", { name: `${origin}/notes/${note.id}` });
+    // (A tab opened in the background is the context's, not a popup of this page.)
+    const opened = page.context().waitForEvent("page");
+    await noteLink.click({ modifiers: ["ControlOrMeta"] });
+    const tab = await opened;
+    await tab.waitForURL(`**/notes/${note.id}`);
+    await tab.close();
+    await expect(page).toHaveURL(/\/deck$/);
+
+    // A page of this app the column cannot show: a new tab too, not the whole app away from the deck.
+    const mapTab = page.waitForEvent("popup");
+    await chat.getByRole("link", { name: `${origin}/map` }).click();
+    const mapPage = await mapTab;
+    await mapPage.waitForURL("**/map");
+    await mapPage.close();
+    await expect(page).toHaveURL(/\/deck$/);
+
+    // A note of this app: inside the column, the deck stays.
+    await noteLink.click();
+    await expect(chat.getByRole("heading", { level: 1, name: "ノート" })).toBeVisible();
+    await expect(chat.getByText("メッセージから開くノート")).toBeVisible();
+    await expect(page).toHaveURL(/\/deck$/);
   });
 });
 

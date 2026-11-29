@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type geo, media } from "@tokuly/api";
+import { geo, maxItems, media } from "@tokuly/api";
 import { ImagePlus, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -11,7 +11,7 @@ import { useTranslation } from "#/lib/use-translation";
 import { historyClient, historyKeys } from "./api";
 
 const MAX_TEXT = 2000;
-const MAX_PHOTOS = 10;
+const MAX_PHOTOS = maxItems(geo.SetDayMemoRequestSchema, "photoAssetIds") ?? Infinity;
 
 interface Photo {
   assetId: string;

@@ -55,7 +55,7 @@ document.getElementById("leave").onclick = () => { location.href = "http://127.0
 async function approvedMiniApp(
   request: APIRequestContext,
   sample: SampleServer,
-  { path, scopes }: { path: string; scopes: string[] },
+  { path, scopes, name = "割り勘" }: { path: string; scopes: string[]; name?: string },
 ): Promise<string> {
   const developer = await createAccount(request, "dev");
   const { app } = await rpc<{ app: { id: string } }>(
@@ -74,7 +74,7 @@ async function approvedMiniApp(
     const { review } = await rpc<{ review: { revision: number } }>(
       request,
       `${MINI_APPS}/SetMiniAppManifest`,
-      { appId: app.id, name: "割り勘", launchUrl: `${sample.origin}${path}`, scopes },
+      { appId: app.id, name, launchUrl: `${sample.origin}${path}`, scopes },
       developer,
     );
     revision = review.revision;
@@ -376,5 +376,32 @@ test.describe("mini apps", () => {
     await page.goto(`/miniapps/${app.id}?o=${encodeURIComponent(sample.origin)}`);
     await expect(page.getByRole("heading", { name: "このミニアプリは開けません" })).toBeVisible();
     await expect(page.getByTestId("mini-app-frame")).toHaveCount(0);
+  });
+
+  test("the chat's + finds an approved mini app in the store and sends its card", async ({
+    page,
+    request,
+    me,
+  }) => {
+    // A name of this test's own: the store lists every approved mini app.
+    const name = `日程調整 ${crypto.randomUUID().slice(0, 6)}`;
+    const appId = await approvedMiniApp(request, sample, { path: "/", scopes: [], name });
+    const yui = await createAccount(request, "yui");
+    await befriend(request, me, yui);
+    const conversationId = await directWith(request, me, yui);
+
+    await page.goto(`/chat/${conversationId}`);
+    await page.getByRole("button", { name: "追加する" }).click();
+    await page.getByRole("menuitem", { name: "ミニアプリ" }).click();
+    await page.getByTestId("mini-app-search").fill(name);
+    const item = page.getByTestId("mini-app-store-item");
+    await expect(item).toHaveCount(1);
+    await item.click();
+
+    const card = page.getByTestId("mini-app-card");
+    await expect(card).toContainText(name);
+    await expect(card).toHaveAttribute("href", new RegExp(`/miniapps/${appId}\\?`));
+    // The message is nothing but the link: its card alone, no address above it.
+    await expect(page.getByText(`/miniapps/${appId}`, { exact: false })).toHaveCount(0);
   });
 });

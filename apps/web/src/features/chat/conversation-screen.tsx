@@ -18,7 +18,6 @@ import { PaneSpinner } from "#/components/ui/spinner";
 import { ReportDialog } from "#/features/engagement";
 import { StampSheet } from "#/features/stamps";
 import { cn } from "#/lib/cn";
-import { realtime } from "#/lib/realtime";
 import { useTranslation } from "#/lib/use-translation";
 import { useOnScreenInDeck } from "#/seams/deck";
 import { useMe } from "#/stores/session";
@@ -67,10 +66,8 @@ import { MediaPanel, PinnedPanel, SearchPanel, SidePanel } from "./panels";
 import { displayName } from "./people";
 import { PovRequestDialog } from "./pov";
 import { PovCamera } from "./pov-camera";
+import { showConversation } from "./presence";
 import { contentText } from "./preview";
-
-/** A member who keeps a conversation open repeats that this often; the server forgets after 75 s. */
-const PRESENCE_EVERY_MS = 30_000;
 
 /** Whether the page is on screen (and not a background tab). */
 function useVisible(): boolean {
@@ -200,20 +197,10 @@ function OpenConversation({
   const messages = loaded?.messages ?? [];
   const hasNewer = loaded?.hasNewer ?? false;
 
-  // ── Co-presence: "has the conversation open", repeated while it is on screen ──
+  // ── Co-presence: "has the conversation open", while it is on screen (in any of the deck's columns) ──
   useEffect(() => {
     if (!visible) return;
-    const client = realtime();
-    const announce = () => client.sendConversationPresence(conversationId, true);
-    announce();
-    const timer = setInterval(announce, PRESENCE_EVERY_MS);
-    // A new connection knows nothing of the old one's signals.
-    const offFrame = client.onFrame((frame) => frame.body.case === "welcome" && announce());
-    return () => {
-      clearInterval(timer);
-      offFrame();
-      client.sendConversationPresence(conversationId, false);
-    };
+    return showConversation(conversationId);
   }, [conversationId, visible]);
 
   // ── Reading ──

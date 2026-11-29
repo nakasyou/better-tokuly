@@ -48,6 +48,12 @@ if [ -f "$memlog" ]; then
   [ "$kills" -gt 0 ] && echo "FAIL memguard killed $kills builds in the last hour: agents are fighting over memory (docs/agents/process.md)"
 fi
 
+# One build directory can fill the disk while diskguard must leave it alone (in use): name it.
+for t in "${TOKULY_DEV_HOME:-$HOME/tokuly-dev}"/target/*/; do
+  gb=$(du -s --block-size=1G "$t" 2>/dev/null | cut -f1)
+  [ "${gb:-0}" -ge 20 ] && echo "FAIL build directory $(basename "$t") is ${gb} GB: ask its agent to clean it (cargo clean -p, one directory per agent)"
+done
+
 # Capture the start of this check. Anything posted after this point will still
 # be returned by the next run if it arrives while the requests are in flight.
 checked_at=$(date -u +%FT%TZ) || { echo "FAIL could not read the current time; cursor unchanged" >&2; exit 1; }

@@ -209,6 +209,8 @@ test("a handle that is taken, reserved or malformed is refused with the reason; 
 
   await handle.fill(other.handle);
   await expect(page.getByText("このハンドルはもう使われています")).toBeVisible();
+  // Pressed anyway, nothing is saved, and the button waits for the handle to change.
+  await save.click();
   await expect(save).toBeDisabled();
 
   await handle.fill("admin");

@@ -18,9 +18,6 @@ use crate::{
 const PRECISE: i32 = GhostMode::GHOST_MODE_PRECISE as i32;
 const BLURRED: i32 = GhostMode::GHOST_MODE_BLURRED as i32;
 const FROZEN: i32 = GhostMode::GHOST_MODE_FROZEN as i32;
-/// Longest a timed rule may last.
-const MAX_DURATION_SECONDS: i32 = 30 * 24 * 3600;
-const MAX_OVERRIDES_PER_CALL: usize = 200;
 
 /// The copy of the pin a new FROZEN rule for `viewer` (`None` = the default
 /// for everyone) must keep: what that audience sees right now.
@@ -161,18 +158,6 @@ impl Geo {
             Some(GhostMode::GHOST_MODE_FROZEN) => FROZEN,
             _ => bail!(invalid, "INVALID_GHOST_MODE", "ghost mode must be precise, blurred or frozen"),
         };
-        ensure!(
-            (0..=MAX_DURATION_SECONDS).contains(&duration_seconds),
-            invalid,
-            "INVALID_DURATION",
-            "a ghost mode lasts at most 30 days"
-        );
-        ensure!(
-            viewers.len() <= MAX_OVERRIDES_PER_CALL,
-            invalid,
-            "TOO_MANY_USERS",
-            "at most {MAX_OVERRIDES_PER_CALL} friends per call"
-        );
         let mut viewers = parse_ids(viewers)?;
         viewers.sort();
         viewers.dedup();

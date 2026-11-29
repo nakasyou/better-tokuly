@@ -23,7 +23,6 @@ use crate::{
 };
 
 const MAX_MEMO_CHARS: usize = 2000;
-const MAX_MEMO_PHOTOS: usize = 10;
 /// Points read for a day's path before simplifying.
 const DAY_POINTS: usize = 20_000;
 /// The day path keeps vertices that deviate more than this from a straight line.
@@ -247,6 +246,7 @@ impl Geo {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl HistoryService for Geo {
     async fn list_visits(
         &self,
@@ -430,7 +430,6 @@ impl HistoryService for Geo {
             ensure!(day <= (Utc::now() + Duration::days(1)).date_naive() && day.year() >= 2000, invalid, "INVALID_DATE", "a memo is for a day that has begun");
             let text = req.text.trim();
             ensure!(text.chars().count() <= MAX_MEMO_CHARS, invalid, "TEXT_TOO_LONG", "a memo has at most {MAX_MEMO_CHARS} characters");
-            ensure!(req.photo_asset_ids.len() <= MAX_MEMO_PHOTOS, invalid, "TOO_MANY_PHOTOS", "a memo has at most {MAX_MEMO_PHOTOS} photos");
             let mut asset_ids = Vec::new();
             let mut photos = Vec::new();
             for asset_id in parse_ids(&req.photo_asset_ids)? {

@@ -3,10 +3,15 @@
 //!
 //! `#[protovalidate_buffa::connect_impl]` on a service checks every request
 //! before its handler runs and answers `INVALID_ARGUMENT` with the
-//! violations. [`ValidationReasons`], an interceptor on the Connect service,
+//! violations. [`RequestChecks`], an interceptor on the Connect service,
 //! adds the reason clients localize: the `(tokuly.common.v1.reason)` of the
 //! first violated field (or the reason its `rule_reasons` give that rule),
 //! or the `id` of a violated CEL rule, which is a reason itself.
+//!
+//! The caller comes first: for an RPC only a signed-in caller may call
+//! (`crate::api_access`), a caller without an account answers
+//! `SIGN_IN_REQUIRED`, and one whose token is no longer valid that token's
+//! reason, before anything in the request is looked at.
 use std::{collections::HashMap, sync::Arc};
 
 use buffa::{ExtensionSet as _, Message as _};
@@ -19,16 +24,20 @@ use connectrpc::{
 };
 use protovalidate_buffa::{ValidationError, Violation};
 
-use crate::error::AppError;
+use crate::{
+    api_access::{Caller, caller_for},
+    ctx::CtxExt as _,
+    error::AppError,
+};
 
 /// The reason of a violation no annotation names (a field without
 /// `(tokuly.common.v1.reason)`, which `tokuly-proto`'s tests do not let in).
 const FALLBACK_REASON: &str = "INVALID_ARGUMENT";
 
-/// The interceptor; [`ValidationReasons::from_descriptors`] reads the
+/// The interceptor; [`RequestChecks::from_descriptors`] reads the
 /// reasons once from the API's descriptor set.
 #[derive(Clone, Default)]
-pub struct ValidationReasons(Arc<Reasons>);
+pub struct RequestChecks(Arc<Reasons>);
 
 #[derive(Default)]
 struct Reasons {
@@ -47,7 +56,7 @@ struct Field {
     rules: HashMap<String, String>,
 }
 
-impl ValidationReasons {
+impl RequestChecks {
     /// Reads `FILE_DESCRIPTOR_SET` (`tokuly_proto::FILE_DESCRIPTOR_SET`).
     pub fn from_descriptors(descriptor_set: &[u8]) -> Self {
         let set = FileDescriptorSet::decode_from_slice(descriptor_set).unwrap_or_default();
@@ -158,10 +167,19 @@ fn path(violation: &Violation) -> String {
     if names.is_empty() { "request".to_owned() } else { names.join(".") }
 }
 
+/// The caller's refusal for an RPC only a signed-in caller may call.
+fn caller_first(procedure: Option<&str>, ctx: &connectrpc::RequestContext) -> Result<(), ConnectError> {
+    if procedure.and_then(caller_for) == Some(Caller::SignedIn) {
+        ctx.auth()?;
+    }
+    Ok(())
+}
+
 #[connectrpc::async_trait]
-impl Interceptor for ValidationReasons {
+impl Interceptor for RequestChecks {
     async fn intercept_unary(&self, req: UnaryRequest, next: Next<'_>) -> Result<UnaryResponse, ConnectError> {
         let procedure = req.ctx.path().map(str::to_owned);
+        caller_first(procedure.as_deref(), &req.ctx)?;
         next.run(req).await.map_err(|error| self.map(procedure.as_deref(), error))
     }
 
@@ -172,6 +190,7 @@ impl Interceptor for ValidationReasons {
         next: NextStream<'_>,
     ) -> Result<StreamResponse, ConnectError> {
         let procedure = req.ctx.path().map(str::to_owned);
+        caller_first(procedure.as_deref(), &req.ctx)?;
         next.run(req, inbound).await.map_err(|error| self.map(procedure.as_deref(), error))
     }
 }
@@ -208,7 +227,7 @@ mod tests {
 
     #[test]
     fn a_field_answers_with_the_reason_of_the_broken_rule() {
-        let reasons = ValidationReasons::from_descriptors(tokuly_proto::FILE_DESCRIPTOR_SET);
+        let reasons = RequestChecks::from_descriptors(tokuly_proto::FILE_DESCRIPTOR_SET);
         let delete = "/tokuly.notify.v1.InboxService/DeleteNotifications";
         let ids = |rule| reasons.reason(delete, &violation(&[(1, "notification_ids")], rule));
         assert_eq!(ids("repeated.min_items"), "IDS_REQUIRED");

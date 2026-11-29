@@ -41,6 +41,8 @@ jobs:
       packages: write # the pods and DerivedData caches in GHCR
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The runner image can update Xcode without any app source changing.
       - name: Simulator toolchain
         id: toolchain
@@ -57,10 +59,10 @@ jobs:
           path: ${{ runner.temp }}/Tokuly.app.zip
           key: ios-simulator-app-${{ steps.toolchain.outputs.key }}-${{ hashFiles('apps/mobile/**', '!apps/mobile/maestro/**', 'packages/**', 'proto/**', 'buf.yaml', 'buf.lock', 'pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml', '.github/actions/setup-js/**', '.github/actions/ios-simulator-app/**', '.github/workflows/ios-e2e.yml') }}-localhost-8080
       - if: steps.cached.outputs.cache-hit != 'true'
-        uses: ./.github/actions/setup-js
+        uses: $/.github/actions/setup-js
       - if: steps.cached.outputs.cache-hit != 'true'
         id: build
-        uses: ./.github/actions/ios-simulator-app
+        uses: $/.github/actions/ios-simulator-app
         with:
           configuration: Release
           server-url: ${{ env.SERVER }}
@@ -87,10 +89,12 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           setup_only: true
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
@@ -119,6 +123,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 5
         with:
@@ -166,7 +172,7 @@ jobs:
           tar -C "$RUNNER_TEMP/backend" -xf "$RUNNER_TEMP/backend/tokuly.tar"
           tools/ci/native-stack.sh "$RUNNER_TEMP/backend/tokuly"
 
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         timeout-minutes: 5
         with:
           distribution: temurin

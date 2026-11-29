@@ -10,7 +10,7 @@ import {
 } from "@tokuly/core/chat";
 import { journal } from "@tokuly/core/query";
 import { chatKeys, conversationClient, messageClient } from "./api";
-import { applyUnread, unreadVersion } from "./conversations";
+import { applyUnread, unreadTotals, unreadVersion } from "./conversations";
 import { useLive } from "./live";
 
 /**
@@ -94,6 +94,7 @@ export async function markRead(
   const askedAt = unreadVersion();
   const response = await conversationClient().markRead({ conversationId, messageId });
   storeOwnRead(queryClient, conversationId, response.readSeq, response.unreadCount);
+  unreadTotals.markedRead(queryClient, conversationId, response.readSeq);
   applyUnread(queryClient, response.unread, askedAt);
 }
 

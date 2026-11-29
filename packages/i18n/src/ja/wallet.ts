@@ -279,7 +279,6 @@ export default {
       method: "受け取り方法",
       destination: "受け取り先",
       destinationHint: "暗号化して保存され、本人と審査スタッフだけが見られます。",
-      destinationRequired: "受け取り先を入力してね",
       destinationPlaceholder: {
         bank: "銀行名・支店名・口座種別・口座番号・口座名義",
         paypal: "PayPalのメールアドレス",

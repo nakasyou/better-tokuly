@@ -16,4 +16,6 @@ packages/api/src/gen
 *.pmtiles
 *.log
 docs
+# Shipped in the image (/usr/share/doc/tokuly).
+!docs/third-party.md
 tools/news-recommender/

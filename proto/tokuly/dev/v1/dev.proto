@@ -1119,6 +1119,12 @@ service MiniAppService {
   // it. Reason: `MINI_APP_NOT_FOUND` (never approved, deleted, or its
   // application is unavailable).
   rpc GetMiniApp(GetMiniAppRequest) returns (GetMiniAppResponse);
+  // The approved mini apps people can open, most recently approved first:
+  // the store and the chat's picker. `query` keeps those whose name contains
+  // it, ignoring case. A page may hold fewer than asked for (an application
+  // taken down meanwhile is left out). Reason: `QUERY_TOO_LONG` (over 50
+  // characters).
+  rpc ListMiniApps(ListMiniAppsRequest) returns (ListMiniAppsResponse);
   // The caller grants scopes the approved copy asks for (added to what they
   // granted before). Reasons: `MINI_APP_NOT_FOUND`, `MINI_APP_SCOPE_UNKNOWN`
   // (a scope the approved copy does not ask for).
@@ -1260,6 +1266,16 @@ message GetMiniAppResponse {
   MiniApp mini_app = 1;
   // The scopes of `mini_app` the caller granted.
   repeated string granted_scopes = 2;
+}
+
+message ListMiniAppsRequest {
+  string query = 1;
+  tokuly.common.v1.PageRequest page = 2;
+}
+
+message ListMiniAppsResponse {
+  repeated MiniApp mini_apps = 1;
+  tokuly.common.v1.PageInfo page = 2;
 }
 
 message GrantMiniAppRequest {

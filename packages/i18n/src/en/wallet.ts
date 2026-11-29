@@ -283,7 +283,6 @@ export default {
       method: "How to receive it",
       destination: "Where to send it",
       destinationHint: "Stored encrypted; only you and the reviewing staff can see it.",
-      destinationRequired: "Tell us where to send the money",
       destinationPlaceholder: {
         bank: "Bank, branch, account type, account number, account holder",
         paypal: "Your PayPal email address",

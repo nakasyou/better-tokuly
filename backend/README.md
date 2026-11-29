@@ -162,7 +162,9 @@ before `Engagement` when the domain registers a subject resolver),
 domain has any. What a domain needs from one it must not depend on is a
 small trait of its own that `crates/server/src/bridges.rs` implements. Every
 new RPC also gets a line in `crates/core/src/api_access.rs` (what an API
-token needs to call it; a test in `tokuly-dev` fails without it).
+token needs to call it, and whether a caller without an account may: a
+`SignedIn` RPC refuses one before its request is read; a test in `tokuly-dev`
+fails without the line).
 
 ### Handlers
 

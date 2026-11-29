@@ -9,6 +9,7 @@ import { Button } from "#/components/button";
 import { ConfirmDialog } from "#/components/dialog";
 import { SecretField } from "#/components/secret-field";
 import { overlayClient } from "#/lib/api";
+import { onServer } from "#/lib/config";
 import { errorMessage } from "#/lib/errors";
 import { SelectInput, TextInput } from "./fields";
 import { SettingsFields } from "./settings-fields";
@@ -123,16 +124,25 @@ export function OverlayEditor({
                 "repeating-conic-gradient(#5b5670 0% 25%, #3d3852 0% 50%) 50% / 24px 24px",
             }}
           >
-            <iframe
-              // A new URL is a new page; the same one follows saves by itself.
-              key={overlay.url}
-              src={overlay.url}
-              title={t("overlays.preview")}
-              className="block aspect-video w-full [color-scheme:light]"
-              sandbox="allow-scripts allow-same-origin"
-              referrerPolicy="no-referrer"
-              data-testid="overlay-preview"
-            />
+            {onServer(overlay.url) ? (
+              <iframe
+                // A new URL is a new page; the same one follows saves by itself.
+                key={overlay.url}
+                src={overlay.url}
+                title={t("overlays.preview")}
+                className="block aspect-video w-full [color-scheme:light]"
+                sandbox="allow-scripts allow-same-origin"
+                referrerPolicy="no-referrer"
+                data-testid="overlay-preview"
+              />
+            ) : (
+              <p
+                className="flex aspect-video items-center justify-center p-6 text-center text-sm font-bold text-white"
+                data-testid="overlay-preview-elsewhere"
+              >
+                {studio("overlays.previewElsewhere")}
+              </p>
+            )}
           </div>
           <p className="text-xs text-ink-soft">{studio("overlays.previewLead")}</p>
         </section>

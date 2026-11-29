@@ -1,4 +1,5 @@
-# The Rust toolchain of backend/rust-toolchain.toml, or another one (the MSRV check).
+# The Rust toolchain of backend/rust-toolchain.toml, or another one (the MSRV check), through the
+# runner's own rustup: no third-party action between us and the compiler.
 name: Set up Rust
 description: Installs the backend's pinned Rust toolchain.
 inputs:
@@ -8,15 +9,24 @@ inputs:
   components:
     description: Extra components, such as `clippy, rustfmt`.
     default: ""
+  targets:
+    description: Extra targets to compile for, such as `aarch64-apple-darwin,x86_64-apple-darwin`.
+    default: ""
 runs:
   using: composite
   steps:
-    - id: version
+    - name: Install the toolchain
       env:
         WANTED: ${{ inputs.toolchain }}
-      run: echo "toolchain=${WANTED:-$(sed -n 's/^channel = "\(.*\)"/\1/p' backend/rust-toolchain.toml)}" >> "$GITHUB_OUTPUT"
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        toolchain="${WANTED:-$(sed -n 's/^channel = "\(.*\)"/\1/p' backend/rust-toolchain.toml)}"
+        args=(--profile minimal --no-self-update)
+        for component in ${COMPONENTS//,/ }; do args+=(--component "$component"); done
+        for target in ${TARGETS//,/ }; do args+=(--target "$target"); done
+        rustup toolchain install "$toolchain" "${args[@]}"
+        rustup default "$toolchain"
+        echo "CARGO_TERM_COLOR=always" >> "$GITHUB_ENV"
+        rustc --version
       shell: bash
-    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
-      with:
-        toolchain: ${{ steps.version.outputs.toolchain }}
-        components: ${{ inputs.components }}

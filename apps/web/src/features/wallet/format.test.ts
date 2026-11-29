@@ -1,6 +1,6 @@
 import { wallet } from "@tokuly/api";
 import { describe, expect, it } from "vitest";
-import { checkoutStep, parseCoins, payoutMoney, payoutProblem, safeCheckoutUrl } from "./format";
+import { checkoutStep, parseCoins, payoutMoney, safeCheckoutUrl } from "./format";
 
 describe("payoutMoney", () => {
   it("applies the rate per 100 coins and rounds down", () => {
@@ -19,19 +19,6 @@ describe("parseCoins", () => {
 
   it("rejects anything that is not a whole number", () => {
     for (const text of ["", "12.5", "-3", "abc", "1e3"]) expect(parseCoins(text)).toBeUndefined();
-  });
-});
-
-describe("payoutProblem", () => {
-  it("accepts amounts between the minimum and what is available", () => {
-    expect(payoutProblem(1000n, 2500n, 1000n)).toBeNull();
-    expect(payoutProblem(2500n, 2500n, 1000n)).toBeNull();
-  });
-
-  it("names what is wrong otherwise", () => {
-    expect(payoutProblem(999n, 2500n, 1000n)).toBe("belowMinimum");
-    expect(payoutProblem(0n, 2500n, 0n)).toBe("belowMinimum");
-    expect(payoutProblem(2501n, 2500n, 1000n)).toBe("aboveAvailable");
   });
 });
 

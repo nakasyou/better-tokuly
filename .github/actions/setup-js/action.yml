@@ -2,6 +2,10 @@
 # every job that runs the web app, the phone app or the client packages needs.
 name: Set up the JavaScript workspace
 description: pnpm install and the generated API client.
+inputs:
+  restore-cache:
+    description: Start from the pnpm store that main saved. A release builds without it (cache-poisoning).
+    default: "true"
 runs:
   using: composite
   steps:
@@ -16,6 +20,7 @@ runs:
       run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       shell: bash
     - id: cache
+      if: inputs.restore-cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.store.outputs.path }}

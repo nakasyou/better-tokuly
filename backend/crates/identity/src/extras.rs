@@ -41,10 +41,6 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::{Identity, maintenance::UserRef};
 
-pub const MAX_OSHI: usize = 10;
-pub const MAX_TAGS: usize = 30;
-pub const MAX_LINKS: usize = 8;
-pub const MAX_CARDS: usize = 30;
 const LONG_BIO_MAX: usize = 2000;
 
 /// Job that checks an account's links for a link back.
@@ -308,7 +304,6 @@ pub fn validate_theme(theme: &ProfileTheme) -> AppResult<ProfileTheme> {
         "THEME_INVALID",
         "the theme colour must be #rrggbb"
     );
-    ensure!(theme.style.as_known().is_some(), invalid, "THEME_INVALID", "unknown theme style");
     Ok(ProfileTheme { color, style: theme.style, ..Default::default() })
 }
 
@@ -757,7 +752,6 @@ impl Identity {
         };
         let oshi = match req.oshi.as_option() {
             Some(list) => {
-                ensure!(list.items.len() <= MAX_OSHI, invalid, "TOO_MANY_OSHI", "at most {MAX_OSHI} 推し");
                 let mut plans = Vec::with_capacity(list.items.len());
                 for item in &list.items {
                     let id = if item.id.is_empty() {
@@ -808,7 +802,6 @@ impl Identity {
         };
         let tags = match req.tags.as_option() {
             Some(list) => {
-                ensure!(list.items.len() <= MAX_TAGS, invalid, "TOO_MANY_TAGS", "at most {MAX_TAGS} favourite things");
                 let mut seen = HashSet::new();
                 let mut tags = Vec::new();
                 for tag in &list.items {
@@ -823,7 +816,6 @@ impl Identity {
         };
         let links = match req.links.as_option() {
             Some(list) => {
-                ensure!(list.items.len() <= MAX_LINKS, invalid, "TOO_MANY_LINKS", "at most {MAX_LINKS} links");
                 let mut seen = HashSet::new();
                 let mut links = Vec::new();
                 for link in &list.items {
@@ -846,7 +838,6 @@ impl Identity {
         };
         let cards = match req.qa_cards.as_option() {
             Some(list) => {
-                ensure!(list.items.len() <= MAX_CARDS, invalid, "TOO_MANY_CARDS", "at most {MAX_CARDS} cards");
                 let cards = list.items.iter().map(plan_card).collect::<AppResult<Vec<_>>>()?;
                 let mut prompts = HashSet::new();
                 for card in &cards {

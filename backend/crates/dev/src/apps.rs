@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
-use tokuly_core::{api_tokens::Scopes, events, keys::secure_eq, outbound, prelude::*};
+use tokuly_core::{api_tokens::Scopes, events, outbound, prelude::*};
 use tokuly_identity::Identity;
 use tokuly_proto::{
     common::{Image, SubjectType},
@@ -80,28 +80,6 @@ impl AppRow {
     /// that is not usable as one that does not exist.
     pub(crate) fn is_usable(&self, identity: &Identity) -> bool {
         self.is_active() && self.owner_active && !identity.too_young(self.owner_birthdate, &self.owner_time_zone)
-    }
-
-    pub(crate) fn scopes(&self) -> Scopes {
-        Scopes::new(self.scopes.iter().cloned())
-    }
-
-    /// Whether `secret` is the application's client secret (the current
-    /// one, or the previous one while it is still honoured).
-    pub(crate) fn secret_matches(&self, dev: &Dev, secret: &str) -> bool {
-        if !secrets::is(secret, SecretKind::ClientSecret) {
-            return false;
-        }
-        // Under the previous TOKULY_SECRET too, while it is set.
-        let presented = dev.core.keys.token_hashes(secret);
-        let matches = |stored: &Option<String>| {
-            stored
-                .as_ref()
-                .is_some_and(|stored| presented.iter().any(|hash| secure_eq(stored.as_bytes(), hash.as_bytes())))
-        };
-        matches(&self.secret_hash)
-            || (self.previous_secret_expires_at.is_some_and(|at| at > Utc::now())
-                && matches(&self.previous_secret_hash))
     }
 
     fn to_proto(&self) -> App {
@@ -197,25 +175,6 @@ pub(crate) fn check_redirect_uri(uri: &str, confidential: bool) -> AppResult<()>
     }
 }
 
-/// Whether the `redirect_uri` of an authorization request is one of the
-/// registered ones: an exact string match, except that the port of a
-/// loopback address literal is free (RFC 8252 section 7.3).
-pub(crate) fn redirect_uri_matches(registered: &[String], presented: &str) -> bool {
-    if registered.iter().any(|uri| uri == presented) {
-        return true;
-    }
-    let Ok(mut presented_url) = url::Url::parse(presented) else { return false };
-    if presented_url.scheme() != "http" || !is_loopback_literal(&presented_url) || presented_url.set_port(None).is_err()
-    {
-        return false;
-    }
-    registered.iter().any(|uri| {
-        url::Url::parse(uri).is_ok_and(|mut url| {
-            url.scheme() == "http" && is_loopback_literal(&url) && url.set_port(None).is_ok() && url == presented_url
-        })
-    })
-}
-
 /// The validated, editable part of an application.
 struct AppFields {
     name: String,
@@ -301,7 +260,8 @@ impl Dev {
 
     /// Removes an application with everything issued under it.
     pub(crate) async fn delete_app(&self, app: &AppRow, actor: Option<Uuid>) -> AppResult<()> {
-        self.forget_app_tokens(app.id).await?;
+        // Its tokens and codes, with a barrier against any issuance in flight.
+        self.revoke_app_grants(app.id).await?;
         let mut tx = self.core.db.begin().await?;
         if let Ok(images) = self.images() {
             images.release(&mut tx, &app_icon_holder(app.id)).await?;
@@ -570,35 +530,6 @@ mod tests {
         ] {
             assert_eq!(check_redirect_uri(uri, confidential).unwrap_err().reason, "REDIRECT_URI_INVALID", "{uri}");
         }
-    }
-
-    #[test]
-    fn redirect_uris_match_exactly_except_for_loopback_ports() {
-        let registered = vec![
-            "https://app.example/callback".to_owned(),
-            "http://127.0.0.1/cb".to_owned(),
-            "http://localhost:3000/cb".to_owned(),
-        ];
-        assert!(redirect_uri_matches(&registered, "https://app.example/callback"));
-        for wrong in [
-            "https://app.example/callback/",
-            "https://app.example/callback?x=1",
-            "https://app.example/Callback",
-            "https://app.example:8443/callback",
-            "https://app.example.evil.test/callback",
-            "https://evil.test/?https://app.example/callback",
-            "http://app.example/callback",
-            "",
-        ] {
-            assert!(!redirect_uri_matches(&registered, wrong), "{wrong}");
-        }
-        // A native app listens on whatever port it got.
-        assert!(redirect_uri_matches(&registered, "http://127.0.0.1:51234/cb"));
-        assert!(!redirect_uri_matches(&registered, "http://127.0.0.1:51234/other"));
-        assert!(!redirect_uri_matches(&registered, "http://127.0.0.2:51234/cb"));
-        // `localhost` is a name, not a loopback literal: exact match only.
-        assert!(redirect_uri_matches(&registered, "http://localhost:3000/cb"));
-        assert!(!redirect_uri_matches(&registered, "http://localhost:4000/cb"));
     }
 
     #[test]

@@ -50,6 +50,8 @@ export default {
     urlHidden: "(hidden — press show to see it)",
     previewLead:
       "Once saved, this shows the widget exactly as OBS will. Test alerts appear here too.",
+    previewElsewhere:
+      "This widget's URL points somewhere other than the server you chose, so it isn't shown here.",
   },
   account: {
     signOut: "Sign out",

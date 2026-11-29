@@ -209,12 +209,6 @@ async fn offers_accepted_at_once_respect_the_receivers_allowance() {
     assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
 }
 
-async fn block(ctx: &Ctx, blocker: &TestUser, blocked: &TestUser) {
-    let request = tokuly_proto::social::BlockUserRequest { user_id: blocked.id.to_string(), ..Default::default() };
-    let _: tokuly_proto::social::BlockUserResponse =
-        ctx.app.call("tokuly.social.v1.FriendService/BlockUser", Some(blocker), &request).await.expect("block");
-}
-
 #[tokio::test]
 async fn a_block_either_way_stops_an_offer_and_its_acceptance() {
     let ctx = start().await;

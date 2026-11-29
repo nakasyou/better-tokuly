@@ -500,7 +500,7 @@ services:
   grafana:
     logging: *logging
     profiles: ["monitoring"]
-    image: grafana/grafana:13.2.7
+    image: grafana/grafana:13.3.1
     restart: unless-stopped
     # About 380 MB in use while the dashboards refresh with live data.
     mem_limit: 512m

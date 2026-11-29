@@ -11,13 +11,15 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
+    Router,
+    body::Bytes,
     extract::{Path, State},
     routing::post,
 };
 use common::*;
-use jsonwebtoken::{Algorithm, DecodingKey, Validation};
-use tokuly_chat::{ChatConfig, livekit::Claims};
+use prost::Message as _;
+use tokuly_chat::ChatConfig;
+use tokuly_core::livekit::{CreateRoomOptions, REJECTED, proto};
 use tokuly_proto::chat::{chat_event::Event as Push, *};
 use tokuly_testkit::TestUser;
 use uuid::Uuid;
@@ -147,10 +149,12 @@ async fn livekit_accepts_the_tokens_minted_here() {
     let room = format!("tokuly-test-{}", Uuid::now_v7().simple());
 
     // The room service, called through LiveKit's Twirp HTTP API with our own tokens.
-    let created = livekit.create_room(&room, 4).await.expect("create room");
+    let options = CreateRoomOptions { max_participants: 4, ..Default::default() };
+    let created = livekit.create_room(&room, options.clone()).await.expect("create room");
     assert_eq!(created.name, room);
     assert!(!created.sid.is_empty());
-    assert_eq!(livekit.list_rooms(std::slice::from_ref(&room)).await.expect("list rooms"), vec![room.clone()]);
+    let listed = livekit.list_rooms(std::slice::from_ref(&room)).await.expect("list rooms");
+    assert_eq!(listed.iter().map(|room| room.name.as_str()).collect::<Vec<_>>(), [room.as_str()]);
     assert!(livekit.list_participants(&room).await.expect("list participants").is_empty(), "nobody connected");
     livekit.remove_participant(&room, "nobody").await.expect("removing someone who is not there is fine");
     livekit.delete_room(&room).await.expect("delete room");
@@ -160,9 +164,9 @@ async fn livekit_accepts_the_tokens_minted_here() {
 
     // A token signed with another secret is turned away.
     let forged = ChatConfig { livekit_api_secret: "not-the-secret-livekit-was-started-with".into(), ..cfg };
-    let impostor = tokuly_chat::livekit::LiveKit::from_config(&forged).unwrap().unwrap();
-    let refused = impostor.create_room(&room, 4).await.unwrap_err();
-    assert!(refused.is_unauthorized(), "{refused}");
+    let impostor = tokuly_chat::livekit::from_config(&forged).unwrap().unwrap();
+    let refused = impostor.create_room(&room, options).await.unwrap_err();
+    assert_eq!(refused.reason, REJECTED, "{refused}");
 }
 
 #[tokio::test]
@@ -186,15 +190,7 @@ async fn a_direct_call_rings_is_answered_and_ends() {
     // The caller gets what a LiveKit client needs to connect.
     let credentials = started.credentials.as_option().unwrap();
     assert_eq!(credentials.url, cfg.livekit_public_url);
-    let mut validation = Validation::new(Algorithm::HS256);
-    validation.set_issuer(&[cfg.livekit_api_key.as_str()]);
-    let claims = jsonwebtoken::decode::<Claims>(
-        &credentials.token,
-        &DecodingKey::from_secret(cfg.livekit_api_secret.as_bytes()).unwrap(),
-        &validation,
-    )
-    .unwrap()
-    .claims;
+    let claims = ctx.chat.livekit().unwrap().decode_token(&credentials.token).expect("signed with the API secret");
     assert_eq!(claims.sub, taro.id.to_string(), "the participant identity is the user");
     assert_eq!(claims.name, "taro");
     assert_eq!(claims.video.room, credentials.room);
@@ -673,23 +669,41 @@ impl RoomService {
     }
 }
 
-async fn room_service(
-    State(stub): State<RoomService>,
-    Path(method): Path<String>,
-    Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
-    stub.calls.lock().unwrap().push((method.clone(), body.clone()));
-    let room = body["room"].as_str().or(body["name"].as_str()).unwrap_or_default().to_owned();
-    Json(match method.as_str() {
-        "CreateRoom" => serde_json::json!({ "sid": "RM_stub", "name": room }),
+async fn room_service(State(stub): State<RoomService>, Path(method): Path<String>, body: Bytes) -> Vec<u8> {
+    // What the server asked, as JSON for the assertions.
+    let (room, asked) = match method.as_str() {
+        "CreateRoom" => {
+            let request = proto::CreateRoomRequest::decode(body).unwrap();
+            (request.name.clone(), serde_json::json!({ "name": request.name }))
+        }
+        "RemoveParticipant" => {
+            let request = proto::RoomParticipantIdentity::decode(body).unwrap();
+            (request.room.clone(), serde_json::json!({ "room": request.room, "identity": request.identity }))
+        }
+        "ListParticipants" => {
+            let request = proto::ListParticipantsRequest::decode(body).unwrap();
+            (request.room.clone(), serde_json::json!({ "room": request.room }))
+        }
+        "DeleteRoom" => {
+            let request = proto::DeleteRoomRequest::decode(body).unwrap();
+            (request.room.clone(), serde_json::json!({ "room": request.room }))
+        }
+        _ => (String::new(), serde_json::json!({})),
+    };
+    stub.calls.lock().unwrap().push((method.clone(), asked));
+    match method.as_str() {
+        "CreateRoom" => proto::Room { sid: "RM_stub".into(), name: room, ..Default::default() }.encode_to_vec(),
         "ListParticipants" => {
             let connected = stub.connected.lock().unwrap().get(&room).cloned().unwrap_or_default();
-            let participants: Vec<_> =
-                connected.iter().map(|identity| serde_json::json!({ "identity": identity })).collect();
-            serde_json::json!({ "participants": participants })
+            let participants = connected
+                .into_iter()
+                .map(|identity| proto::ParticipantInfo { identity, ..Default::default() })
+                .collect();
+            proto::ListParticipantsResponse { participants }.encode_to_vec()
         }
-        _ => serde_json::json!({}),
-    })
+        // The other answers are empty messages.
+        _ => Vec::new(),
+    }
 }
 
 /// A chat domain whose calls run on the [`RoomService`] stub.

@@ -35,6 +35,14 @@ export default {
     done: "Sent to the chat!",
   },
   card: { label: "Mini app", open: "Open" },
+  store: {
+    title: "Send a mini app",
+    lead: "The mini app you pick arrives in this chat as a card. Open it together!",
+    search: "Search mini apps",
+    empty: "No mini apps yet",
+    noMatch: "Nothing found. Try other words",
+    failed: "Couldn't load mini apps",
+  },
   review: {
     nav: "Mini app review",
     title: "Mini app review",

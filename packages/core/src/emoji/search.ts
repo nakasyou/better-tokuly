@@ -1,16 +1,14 @@
+import { fold } from "../text/fold";
 import type { CatalogEmoji } from "./catalog";
 import type { UnicodeEmoji } from "./unicode";
 
 /**
  * Makes two spellings of a word equal: case, width (ｎｅｋｏ → neko, ﾈｺ → ネコ)
  * and the difference between katakana and hiragana (ネコ → ねこ), the way the
- * server's `SearchEmoji` matches.
+ * server's `SearchEmoji` matches ({@link fold}), without the colons around a shortcode.
  */
 export function normalizeQuery(text: string): string {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[ァ-ヶ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60))
+  return fold(text)
     .replace(/^:+|:+$/g, "")
     .trim();
 }

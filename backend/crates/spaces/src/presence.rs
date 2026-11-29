@@ -104,7 +104,7 @@ impl Spaces {
     async fn align_connections(
         &self,
         venue: Venue,
-        connected: &[livekit::Participant],
+        connected: &[livekit::proto::ParticipantInfo],
         roles: &HashMap<Uuid, i16>,
     ) -> Reconciled {
         let mut changed = Reconciled::default();
@@ -162,7 +162,7 @@ impl Spaces {
     async fn reconcile_space(
         &self,
         space_id: Uuid,
-        connected: &[livekit::Participant],
+        connected: &[livekit::proto::ParticipantInfo],
         connected_ids: &HashSet<Uuid>,
     ) -> AppResult<Reconciled> {
         let venue = Venue::Space(space_id);
@@ -214,7 +214,7 @@ impl Spaces {
     async fn reconcile_hangout(
         &self,
         hangout_id: Uuid,
-        connected: &[livekit::Participant],
+        connected: &[livekit::proto::ParticipantInfo],
         connected_ids: &HashSet<Uuid>,
     ) -> AppResult<Reconciled> {
         let venue = Venue::Hangout(hangout_id);
