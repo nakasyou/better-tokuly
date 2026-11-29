@@ -1,7 +1,7 @@
 // Arranges state through the API (Connect RPC with JSON), the way the web's browser tests
-// do. SERVER and MINIAPP (the sample mini app, `pnpm --filter @tokuly/miniapp-sample start`,
-// which the device reaches through `adb reverse tcp:5180 tcp:5180`) come from the command
-// line, MAILPIT too when it is not the dev machine's; PASSWORD from the flow.
+// do. SERVER, MINIAPP, and MAILPIT must be local loopback services. SERVER and MINIAPP
+// come from the command line; MAILPIT defaults to local port 58025. PASSWORD comes from
+// the flow. The device reaches the sample MiniApp through `adb reverse tcp:5180 tcp:5180`.
 function call(method, body, token) {
   const headers = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -48,6 +48,14 @@ function wait(ms) {
 const ADMIN = "e2e-admin@e2e.tokuly.test";
 const ADMIN_PASSWORD = "correct horse battery";
 const MAIL = typeof MAILPIT === "undefined" ? "http://127.0.0.1:58025" : MAILPIT;
+function requireLoopback(name, value) {
+  if (
+    typeof value !== "string" ||
+    !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(value)
+  ) {
+    throw new Error(`${name} must use an HTTP loopback URL; refusing to run a mutating MiniApp flow.`);
+  }
+}
 function admin() {
   const signIn = () =>
     call("tokuly.identity.v1.AuthService/SignIn", { identifier: ADMIN, password: ADMIN_PASSWORD });
@@ -157,6 +165,11 @@ function arrange() {
   output.yuiName = `yui ${yui.handle.slice(-4)}`;
   output.kid = kid.handle;
   return true;
+}
+if (typeof MINIAPP !== "undefined") {
+  requireLoopback("SERVER", typeof SERVER === "undefined" ? undefined : SERVER);
+  requireLoopback("MINIAPP", MINIAPP);
+  requireLoopback("MAILPIT", MAIL);
 }
 const arranged = arrange();
 output.run = arranged ? "yes" : "no";
