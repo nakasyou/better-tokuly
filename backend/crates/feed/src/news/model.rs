@@ -19,10 +19,11 @@ use ort::{
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use tokenizers::{Tokenizer, utils::truncation::TruncationParams};
+use tokuly_core::time::Time;
 
 const FORMAT: &str = "tokuly-news-ranker";
 const FORMAT_VERSION: u32 = 1;
-const FEATURE_SCHEMA: &str = "outlet-and-categories-v1";
+const FEATURE_SCHEMA: &str = "outlet-categories-and-age-v1";
 const MAX_HISTORY: usize = 50;
 const MAX_SEQUENCE_LENGTH: usize = 512;
 
@@ -32,12 +33,27 @@ const MAX_SEQUENCE_LENGTH: usize = 512;
 pub(crate) struct ArticleFeatures {
     pub outlet: String,
     pub categories: Vec<String>,
+    pub published_at: Time,
 }
 
 impl ArticleFeatures {
-    fn text(&self) -> String {
+    fn text(&self, now: Time) -> String {
+        let age_hours = (now - self.published_at).num_seconds().max(0) as f64 / 3600.0;
+        let age = if age_hours < 6.0 {
+            "under 6 hours"
+        } else if age_hours < 24.0 {
+            "6 to 24 hours"
+        } else if age_hours < 72.0 {
+            "1 to 3 days"
+        } else if age_hours < 168.0 {
+            "3 to 7 days"
+        } else {
+            "7 or more days"
+        };
+        let age = format!("Age: {age}");
         std::iter::once(self.outlet.as_str())
             .chain(self.categories.iter().map(String::as_str))
+            .chain(std::iter::once(age.as_str()))
             .filter(|part| !part.trim().is_empty())
             .collect::<Vec<_>>()
             .join(" [SEP] ")
@@ -118,6 +134,7 @@ impl NewsRanker {
         &self,
         history: &[ArticleFeatures],
         candidates: &[ArticleFeatures],
+        now: Time,
     ) -> anyhow::Result<Vec<f32>> {
         ensure!(!history.is_empty(), "news model needs at least one history item");
         ensure!(!candidates.is_empty(), "news model needs at least one candidate");
@@ -126,10 +143,10 @@ impl NewsRanker {
         let mut session = self.session.try_lock().map_err(|_| anyhow::anyhow!("news model is busy"))?;
         let history_start = history.len().saturating_sub(self.max_history);
         let history_text =
-            history[history_start..].iter().map(ArticleFeatures::text).collect::<Vec<_>>().join(" [SEP] ");
+            history[history_start..].iter().map(|article| article.text(now)).collect::<Vec<_>>().join(" [SEP] ");
         let encodings = candidates
             .iter()
-            .map(|candidate| self.tokenizer.encode((history_text.as_str(), candidate.text()), true))
+            .map(|candidate| self.tokenizer.encode((history_text.as_str(), candidate.text(now)), true))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| anyhow::anyhow!("encode news model inputs: {error}"))?;
         let batch_size = encodings.len();

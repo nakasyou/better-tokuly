@@ -20,6 +20,7 @@ from torchmetrics.retrieval import RetrievalMRR, RetrievalNormalizedDCG, Retriev
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, Trainer, TrainingArguments
 
 DEFAULT_AFFINITY_HALF_LIFE_DAYS = 30
+SERVING_POOL_SIZE = 500
 
 
 @dataclass(frozen=True)
@@ -28,9 +29,19 @@ class Article:
     categories: tuple[str, ...]
     published_at: float
 
-    @property
-    def features(self) -> str:
-        return " [SEP] ".join(part for part in (self.outlet, *self.categories) if part)
+    def features_at(self, available_at: float) -> str:
+        age_hours = max(available_at - self.published_at, 0.0) / 3600.0
+        if age_hours < 6:
+            age = "under 6 hours"
+        elif age_hours < 24:
+            age = "6 to 24 hours"
+        elif age_hours < 72:
+            age = "1 to 3 days"
+        elif age_hours < 168:
+            age = "3 to 7 days"
+        else:
+            age = "7 or more days"
+        return " [SEP] ".join(part for part in (self.outlet, *self.categories, f"Age: {age}") if part)
 
 
 @dataclass(frozen=True)
@@ -78,6 +89,7 @@ def read_articles(path: Path) -> dict[str, Article]:
                 categories.append(value.strip())
             elif isinstance(value, list):
                 categories.extend(item.strip() for item in value if isinstance(item, str) and item.strip())
+        categories = list(dict.fromkeys(categories))
         if article_id and (outlet or categories):
             try:
                 published_at = timestamp(row.get("datePublished"))
@@ -122,8 +134,14 @@ def read_sequences(path: Path, articles: dict[str, Article]) -> dict[str, list[I
     }
 
 
-def article_history(article_ids: list[str], articles: dict[str, Article], max_history: int) -> str:
-    return " [SEP] ".join(articles[article_id].features for article_id in article_ids[-max_history:])
+def article_history(article_ids: list[str], articles: dict[str, Article], max_history: int, available_at: float) -> str:
+    return " [SEP] ".join(articles[article_id].features_at(available_at) for article_id in article_ids[-max_history:])
+
+
+def latest_click_history(events: list[Interaction]) -> list[str]:
+    """Match the serving history: one row per article, ordered by last click."""
+    last_clicked_at = {event.article_id: event.occurred_at for event in events}
+    return sorted(last_clicked_at, key=lambda article_id: (last_clicked_at[article_id], article_id))
 
 
 def sample_negatives(
@@ -135,25 +153,15 @@ def sample_negatives(
     count: int,
     rng: random.Random,
 ) -> list[str]:
-    available_count = bisect_right(publication_times, available_at)
-    consumed_available_count = sum(articles[article_id].published_at <= available_at for article_id in consumed)
-    wanted = min(count, max(available_count - consumed_available_count, 0))
-    selected: list[str] = []
-    selected_ids: set[str] = set()
-    attempts = 0
-    while len(selected) < wanted and attempts < max(100, wanted * 100):
-        article_id = candidates[rng.randrange(available_count)]
-        if article_id not in consumed and article_id not in selected_ids:
-            selected.append(article_id)
-            selected_ids.add(article_id)
-        attempts += 1
-    if len(selected) < wanted:
-        for article_id in candidates[:available_count]:
-            if article_id not in consumed and article_id not in selected_ids:
-                selected.append(article_id)
-                if len(selected) == wanted:
-                    break
-    return selected
+    eligible = [article_id for article_id in serving_pool(candidates, publication_times, available_at) if article_id not in consumed]
+    rng.shuffle(eligible)
+    return eligible[:count]
+
+
+def serving_pool(candidates: list[str], publication_times: list[float], available_at: float) -> list[str]:
+    available_end = bisect_right(publication_times, available_at)
+    available_start = max(available_end - SERVING_POOL_SIZE, 0)
+    return candidates[available_start:available_end]
 
 
 def affinity_at(
@@ -216,23 +224,28 @@ def build_examples(
         training_items = [event.article_id for event in training_events]
         if not training_items:
             continue
-        popularity.update(training_items)
+        popularity.update(set(training_items))
         training_history: list[str] = []
         seen_training: set[str] = set()
         for occurred_at, same_time_events in groupby(training_events, key=lambda event: event.occurred_at):
             same_time_items = list(dict.fromkeys(event.article_id for event in same_time_events))
             new_items = [article_id for article_id in same_time_items if article_id not in seen_training]
-            if training_history and new_items:
-                history = article_history(training_history, articles, max_history)
+            reachable_items = set(serving_pool(published_ids, publication_times, occurred_at))
+            train_targets = [article_id for article_id in new_items if article_id in reachable_items]
+            if training_history and train_targets:
+                history = article_history(training_history, articles, max_history, occurred_at)
                 consumed_prefix = seen_training | set(same_time_items)
-                for article_id in new_items:
+                for article_id in train_targets:
                     training_positives.append((history, article_id, consumed_prefix, occurred_at))
-            training_history.extend(same_time_items)
+            for article_id in same_time_items:
+                if article_id in training_history:
+                    training_history.remove(article_id)
+                training_history.append(article_id)
             seen_training.update(same_time_items)
 
         # Simulate a reader continuing after the global cutoff. Repeated reads
         # update history, but the target must be a previously unseen article.
-        history_items = training_items.copy()
+        history_items = latest_click_history(training_events)
         history_events = training_events.copy()
         seen = set(training_items)
         validation_events = [event for event in events if event.occurred_at >= validation_cutoff]
@@ -240,18 +253,23 @@ def build_examples(
             same_time_events = list(same_time_events)
             same_time_items = list(dict.fromkeys(event.article_id for event in same_time_events))
             new_items = [article_id for article_id in same_time_items if article_id not in seen]
-            if new_items:
+            reachable_items = set(serving_pool(published_ids, publication_times, occurred_at))
+            validation_targets = [article_id for article_id in new_items if article_id in reachable_items]
+            if validation_targets:
                 validation_users.append(
                     (
-                        article_history(history_items, articles, max_history),
+                        article_history(history_items, articles, max_history, occurred_at),
                         history_events.copy(),
-                        new_items,
+                        validation_targets,
                         seen | set(same_time_items),
                         occurred_at,
                     )
                 )
                 break
-            history_items.extend(same_time_items)
+            for article_id in same_time_items:
+                if article_id in history_items:
+                    history_items.remove(article_id)
+                history_items.append(article_id)
             history_events.extend(same_time_events)
             seen.update(same_time_items)
 
@@ -264,13 +282,27 @@ def build_examples(
     training: list[Example] = []
     for history, positive_id, consumed, available_at in training_positives:
         training.append(
-            Example(history, positive_id, articles[positive_id].features, articles[positive_id].published_at, 1, -1)
+            Example(
+                history,
+                positive_id,
+                articles[positive_id].features_at(available_at),
+                articles[positive_id].published_at,
+                1,
+                -1,
+            )
         )
         for negative_id in sample_negatives(
             published_ids, publication_times, articles, available_at, consumed, negatives_per_positive, rng
         ):
             training.append(
-                Example(history, negative_id, articles[negative_id].features, articles[negative_id].published_at, 0, -1)
+                Example(
+                    history,
+                    negative_id,
+                    articles[negative_id].features_at(available_at),
+                    articles[negative_id].published_at,
+                    0,
+                    -1,
+                )
             )
 
     validation: list[Example] = []
@@ -281,7 +313,7 @@ def build_examples(
                 Example(
                     history,
                     positive_id,
-                    articles[positive_id].features,
+                    articles[positive_id].features_at(available_at),
                     articles[positive_id].published_at,
                     1,
                     group,
@@ -295,7 +327,7 @@ def build_examples(
                 Example(
                     history,
                     negative_id,
-                    articles[negative_id].features,
+                    articles[negative_id].features_at(available_at),
                     articles[negative_id].published_at,
                     0,
                     group,
@@ -471,11 +503,12 @@ def main() -> None:
         "max_length": args.max_length,
         "validation_fraction": args.validation_fraction,
         "affinity_half_life_days": args.affinity_half_life_days,
+        "serving_pool_size": SERVING_POOL_SIZE,
         "validation_cutoff_utc": datetime.fromtimestamp(validation_cutoff, timezone.utc).isoformat(),
         "train_pairs": len(training),
         "validation_users": len({example.group for example in validation}),
         "metrics": metrics,
-        "evaluation": "first unseen post-cutoff articles ranked against time-available sampled articles; ties use publication time then article ID",
+        "evaluation": "first unseen post-cutoff event group with targets in the simulated latest-500 published-article pool, ranked against time-available sampled articles; ties use publication time then article ID",
     }
     (args.output / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))

@@ -51,7 +51,7 @@ def main() -> None:
     manifest = {
         "format": "tokuly-news-ranker",
         "format_version": 1,
-        "feature_schema": "outlet-and-categories-v1",
+        "feature_schema": "outlet-categories-and-age-v1",
         "max_history": max_history,
         "max_length": max_length,
         "model_sha256": sha256(exported_model),

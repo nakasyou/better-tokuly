@@ -154,14 +154,10 @@ impl Feed {
             })
             .collect();
         let affinity = self.affinity_of(user_id).await?;
-        let mut order = ranking::recommend(
-            candidates,
-            &affinity,
-            now(),
-            self.cfg.news_random_share_percent,
-            ranking::seed_of(token),
-        );
-        self.rerank_with_model(user_id, &rows, &mut order).await;
+        let now = now();
+        let mut order =
+            ranking::recommend(candidates, &affinity, now, self.cfg.news_random_share_percent, ranking::seed_of(token));
+        self.rerank_with_model(user_id, &rows, &mut order, now).await;
         Ok(order)
     }
 
@@ -169,7 +165,7 @@ impl Feed {
     /// representation used by the offline trainer. Click history stays local.
     async fn model_history(&self, user_id: Uuid, limit: usize) -> AppResult<Vec<ArticleFeatures>> {
         let mut history: Vec<ArticleFeatures> = sqlx::query_as(
-            "SELECT s.name AS outlet, n.tags AS categories
+            "SELECT s.name AS outlet, n.tags AS categories, n.published_at
              FROM news_clicks c
              JOIN news_articles n ON n.id = c.article_id
              JOIN news_sources s ON s.id = n.source_id
@@ -187,7 +183,7 @@ impl Feed {
 
     /// Reorders only unclicked, non-random slots near the top. The current
     /// ranker remains the fallback and keeps its exploration positions.
-    async fn rerank_with_model(&self, user_id: Uuid, rows: &[CandidateRow], order: &mut [Ranked]) {
+    async fn rerank_with_model(&self, user_id: Uuid, rows: &[CandidateRow], order: &mut [Ranked], now: Time) {
         let Some(model) = self.news_ranker.as_ref() else { return };
         let history = match self.model_history(user_id, model.max_history()).await {
             Ok(history) if !history.is_empty() => history,
@@ -206,14 +202,18 @@ impl Feed {
             }
             let Some(row) = rows.iter().find(|row| row.id == ranked.id && !row.clicked) else { continue };
             positions.push(position);
-            features.push(ArticleFeatures { outlet: row.source_name.clone(), categories: row.tags.clone() });
+            features.push(ArticleFeatures {
+                outlet: row.source_name.clone(),
+                categories: row.tags.clone(),
+                published_at: row.published_at,
+            });
         }
         if positions.len() < 2 {
             return;
         }
 
         let model = model.clone();
-        let result = tokio::task::spawn_blocking(move || model.score(&history, &features)).await;
+        let result = tokio::task::spawn_blocking(move || model.score(&history, &features, now)).await;
         let scores = match result {
             Ok(Ok(scores)) if scores.len() == positions.len() => scores,
             Ok(Ok(_)) => {
