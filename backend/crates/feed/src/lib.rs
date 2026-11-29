@@ -56,6 +56,7 @@ pub use news::refresh::RefreshOutcome;
 
 use tokuly_core::egress::Policy;
 
+use crate::news::model::NewsRanker;
 use crate::news::tagging::TagDictionary;
 
 pub struct FeedInner {
@@ -67,6 +68,8 @@ pub struct FeedInner {
     pub(crate) news_http: reqwest::Client,
     /// Keywords that tag news articles.
     pub(crate) dictionary: TagDictionary,
+    /// Optional CPU ranker loaded from a local, externally published artifact.
+    pub(crate) news_ranker: Option<Arc<NewsRanker>>,
 }
 
 /// The feed domain. Cheap to clone.
@@ -95,13 +98,23 @@ impl Feed {
         let news_policy = Policy { allow_loopback: cfg.news_allow_loopback };
         let news_http = news::fetch::guarded_client(news_policy, Duration::from_secs(cfg.news_fetch_timeout_seconds))?;
         let dictionary = TagDictionary::from_config(&cfg.news_tag_keywords)?;
+        let news_ranker = cfg.news_ranker_model_dir.as_deref().and_then(|path| match NewsRanker::load(path) {
+            Ok(model) => {
+                tracing::info!(model_dir = %path.display(), "loaded news ranking model");
+                Some(Arc::new(model))
+            }
+            Err(error) => {
+                tracing::warn!(model_dir = %path.display(), error = %error, "news ranking model unavailable; using non-ML ranking");
+                None
+            }
+        });
 
         core.exporters.register(Arc::new(maintenance::FeedExporter { core: core.clone() }));
         core.subjects.register(
             SubjectType::SUBJECT_TYPE_NEWS_ARTICLE,
             Arc::new(news::articles::NewsSubjects { core: core.clone() }),
         );
-        Ok(Self(Arc::new(FeedInner { core, cfg, news_policy, news_http, dictionary })))
+        Ok(Self(Arc::new(FeedInner { core, cfg, news_policy, news_http, dictionary, news_ranker })))
     }
 
     /// Registers this domain's RPC services on the Connect router.

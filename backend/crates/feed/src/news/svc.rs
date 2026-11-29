@@ -20,6 +20,7 @@ use tokuly_proto::feed::*;
 
 use super::{
     articles::{ArticleRow, article_columns, visible_articles},
+    model::ArticleFeatures,
     ranking::{self, AFFINITY_EPSILON, CLICK_WEIGHT, Candidate, FEEDBACK_WEIGHT, MAX_AFFINITY, Ranked},
     sources::{SourceRow, source_columns, validate_language},
     tagging::normalize_tag,
@@ -30,6 +31,8 @@ const MAX_PAGE_SIZE: i64 = 50;
 const DEFAULT_PAGE_SIZE: i64 = 20;
 /// Recent articles a recommended order is built from.
 const POOL_SIZE: i64 = 500;
+/// Candidate slots the optional CPU model may rerank in one bounded batch.
+const MODEL_RERANK_WINDOW: usize = 64;
 /// How long a recommended order is kept for paging.
 const SNAPSHOT_TTL: Duration = Duration::from_secs(30 * 60);
 const TOKEN_LEN: usize = 12;
@@ -56,6 +59,7 @@ struct CandidateRow {
     tags: Vec<String>,
     published_at: Time,
     clicked: bool,
+    source_name: String,
 }
 
 /// An optional tag filter from a request.
@@ -134,24 +138,104 @@ impl Feed {
     /// The recommended order of the recent articles for a reader.
     async fn build_recommendation(&self, user_id: Uuid, language: Option<&str>, token: &str) -> AppResult<Vec<Ranked>> {
         let mut query: QueryBuilder<Postgres> = QueryBuilder::new(
-            "SELECT n.id, n.tags, n.published_at, EXISTS(SELECT 1 FROM news_clicks c WHERE c.article_id = n.id AND c.user_id = ",
+            "SELECT n.id, n.tags, n.published_at, s.name AS source_name, EXISTS(SELECT 1 FROM news_clicks c WHERE c.article_id = n.id AND c.user_id = ",
         );
         query.push_bind(user_id).push(") AS clicked").push(visible_articles!());
         push_language(&mut query, language);
         query.push(" ORDER BY n.published_at DESC, n.id DESC LIMIT ").push_bind(POOL_SIZE);
         let rows: Vec<CandidateRow> = query.build_query_as().fetch_all(&self.core.db).await?;
         let candidates = rows
-            .into_iter()
-            .map(|row| Candidate { id: row.id, tags: row.tags, published_at: row.published_at, clicked: row.clicked })
+            .iter()
+            .map(|row| Candidate {
+                id: row.id,
+                tags: row.tags.clone(),
+                published_at: row.published_at,
+                clicked: row.clicked,
+            })
             .collect();
         let affinity = self.affinity_of(user_id).await?;
-        Ok(ranking::recommend(
+        let mut order = ranking::recommend(
             candidates,
             &affinity,
             now(),
             self.cfg.news_random_share_percent,
             ranking::seed_of(token),
-        ))
+        );
+        self.rerank_with_model(user_id, &rows, &mut order).await;
+        Ok(order)
+    }
+
+    /// The last clicked articles, chronological, in the same outlet/category
+    /// representation used by the offline trainer. Click history stays local.
+    async fn model_history(&self, user_id: Uuid, limit: usize) -> AppResult<Vec<ArticleFeatures>> {
+        let mut history: Vec<ArticleFeatures> = sqlx::query_as(
+            "SELECT s.name AS outlet, n.tags AS categories
+             FROM news_clicks c
+             JOIN news_articles n ON n.id = c.article_id
+             JOIN news_sources s ON s.id = n.source_id
+             WHERE c.user_id = $1
+             ORDER BY c.last_clicked_at DESC, c.article_id DESC
+             LIMIT $2",
+        )
+        .bind(user_id)
+        .bind(limit as i64)
+        .fetch_all(&self.core.db)
+        .await?;
+        history.reverse();
+        Ok(history)
+    }
+
+    /// Reorders only unclicked, non-random slots near the top. The current
+    /// ranker remains the fallback and keeps its exploration positions.
+    async fn rerank_with_model(&self, user_id: Uuid, rows: &[CandidateRow], order: &mut [Ranked]) {
+        let Some(model) = self.news_ranker.as_ref() else { return };
+        let history = match self.model_history(user_id, model.max_history()).await {
+            Ok(history) if !history.is_empty() => history,
+            Ok(_) => return,
+            Err(error) => {
+                tracing::warn!(error = %error, "could not read news model history; using non-ML ranking");
+                return;
+            }
+        };
+
+        let mut positions = Vec::new();
+        let mut features = Vec::new();
+        for (position, ranked) in order.iter().take(MODEL_RERANK_WINDOW).enumerate() {
+            if ranked.random_pick {
+                continue;
+            }
+            let Some(row) = rows.iter().find(|row| row.id == ranked.id && !row.clicked) else { continue };
+            positions.push(position);
+            features.push(ArticleFeatures { outlet: row.source_name.clone(), categories: row.tags.clone() });
+        }
+        if positions.len() < 2 {
+            return;
+        }
+
+        let model = model.clone();
+        let result = tokio::task::spawn_blocking(move || model.score(&history, &features)).await;
+        let scores = match result {
+            Ok(Ok(scores)) if scores.len() == positions.len() => scores,
+            Ok(Ok(_)) => {
+                tracing::warn!("news model returned an unexpected number of scores; using non-ML ranking");
+                return;
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error, "news model inference failed; using non-ML ranking");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "news model task failed; using non-ML ranking");
+                return;
+            }
+        };
+
+        let mut reranked: Vec<(usize, Uuid, f32)> =
+            positions.into_iter().zip(scores).map(|(position, score)| (position, order[position].id, score)).collect();
+        reranked.sort_by(|left, right| right.2.total_cmp(&left.2).then_with(|| left.0.cmp(&right.0)));
+        for (position, id, _) in reranked {
+            order[position].id = id;
+        }
     }
 
     async fn list_recommended(

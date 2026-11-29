@@ -1,5 +1,6 @@
 //! Feed-specific settings.
 use clap::Args;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Args)]
 pub struct FeedConfig {
@@ -119,6 +120,11 @@ pub struct FeedConfig {
     /// Empty uses the built-in dictionary; `-` disables keyword tagging.
     #[arg(id = "news_tag_keywords", long = "news-tag-keywords", env = "TOKULY_NEWS_TAG_KEYWORDS", default_value = "")]
     pub news_tag_keywords: String,
+
+    /// Directory of a published ONNX news ranker and its tokenizer/manifest.
+    /// When absent or invalid, the deterministic non-ML ranking is used.
+    #[arg(id = "news_ranker_model_dir", long = "news-ranker-model-dir", env = "TOKULY_NEWS_RANKER_MODEL_DIR")]
+    pub news_ranker_model_dir: Option<PathBuf>,
 }
 
 impl Default for FeedConfig {
@@ -138,6 +144,7 @@ impl Default for FeedConfig {
             news_random_share_percent: 20,
             news_affinity_half_life_days: 30,
             news_tag_keywords: String::new(),
+            news_ranker_model_dir: None,
         }
     }
 }

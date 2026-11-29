@@ -17,6 +17,7 @@
 //! seeded from `TOKULY_NEWS_FEEDS`.
 pub mod articles;
 pub mod fetch;
+pub(crate) mod model;
 pub mod parse;
 pub mod ranking;
 pub mod refresh;

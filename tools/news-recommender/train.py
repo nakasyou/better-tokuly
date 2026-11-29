@@ -5,17 +5,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import groupby
 from pathlib import Path
 
 import torch
 from torch.utils.data import Dataset
 from torchmetrics.retrieval import RetrievalMRR, RetrievalNormalizedDCG, RetrievalRecall
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, Trainer, TrainingArguments
+
+DEFAULT_AFFINITY_HALF_LIFE_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -40,8 +44,10 @@ class Example:
     history: str
     article_id: str
     article_features: str
+    published_at: float
     label: int
     group: int
+    fallback_score: float = 0.0
 
 
 def read_json(path: Path):
@@ -150,6 +156,34 @@ def sample_negatives(
     return selected
 
 
+def affinity_at(
+    history: list[Interaction], articles: dict[str, Article], available_at: float, half_life_days: int
+) -> dict[str, float]:
+    """Mirror the feed's click-only tag affinity at a validation timestamp."""
+    half_life_seconds = float(half_life_days * 24 * 60 * 60)
+    states: dict[str, tuple[float, float]] = {}
+    seen_articles: set[str] = set()
+    for event in history:
+        if event.article_id in seen_articles:
+            continue
+        seen_articles.add(event.article_id)
+        for tag in set(articles[event.article_id].categories):
+            score, updated_at = states.get(tag, (0.0, event.occurred_at))
+            decayed = score * 0.5 ** (max(event.occurred_at - updated_at, 0.0) / half_life_seconds)
+            states[tag] = (min(20.0, max(-20.0, decayed + 1.0)), event.occurred_at)
+    return {
+        tag: score * 0.5 ** (max(available_at - updated_at, 0.0) / half_life_seconds)
+        for tag, (score, updated_at) in states.items()
+    }
+
+
+def feed_score(article: Article, affinity: dict[str, float], available_at: float) -> float:
+    age_hours = max(available_at - article.published_at, 0.0) / 3600.0
+    freshness = 0.5 ** (age_hours / 36.0)
+    interest = sum(affinity.get(tag, 0.0) for tag in sorted(set(article.categories)))
+    return freshness * math.exp(min(6.0, max(-6.0, interest)) * 0.35)
+
+
 def build_examples(
     sequences: dict[str, list[Interaction]],
     articles: dict[str, Article],
@@ -159,42 +193,67 @@ def build_examples(
     max_valid_users: int,
     negatives_per_positive: int,
     validation_negatives: int,
+    validation_fraction: float,
     seed: int,
-) -> tuple[list[Example], list[Example], Counter[str]]:
+    affinity_half_life_days: int = DEFAULT_AFFINITY_HALF_LIFE_DAYS,
+) -> tuple[list[Example], list[Example], Counter[str], float]:
     rng = random.Random(seed)
+    all_events = sorted(event.occurred_at for user_events in sequences.values() for event in user_events)
+    if len(all_events) < 2:
+        raise ValueError("the dataset needs at least two dated interactions")
+    cutoff_index = min(max(int(len(all_events) * (1 - validation_fraction)), 1), len(all_events) - 1)
+    validation_cutoff = all_events[cutoff_index]
+
     published = sorted((article.published_at, article_id) for article_id, article in articles.items())
     publication_times = [published_at for published_at, _ in published]
     published_ids = [article_id for _, article_id in published]
     training_positives: list[tuple[str, str, set[str], float]] = []
-    validation_users: list[tuple[str, str, set[str], float]] = []
+    validation_users: list[tuple[str, list[Interaction], list[str], set[str], float]] = []
     popularity: Counter[str] = Counter()
 
     for user_id, events in sorted(sequences.items()):
-        sequence = [event.article_id for event in events]
-        if len(sequence) < 3:
-            continue
-        training_events = events[:-1]
+        training_events = [event for event in events if event.occurred_at < validation_cutoff]
         training_items = [event.article_id for event in training_events]
+        if not training_items:
+            continue
         popularity.update(training_items)
-        for offset in range(1, len(training_events)):
-            history = article_history(training_items[:offset], articles, max_history)
-            # A training example may only exclude the prefix and its target.
-            # Excluding later clicks would let future behavior affect negatives.
-            consumed_prefix = set(training_items[: offset + 1])
-            target_event = training_events[offset]
-            training_positives.append(
-                (history, target_event.article_id, consumed_prefix, target_event.occurred_at)
-            )
-        consumed = set(sequence)
-        validation_event = events[-1]
-        validation_users.append(
-            (
-                article_history(training_items, articles, max_history),
-                validation_event.article_id,
-                consumed,
-                validation_event.occurred_at,
-            )
-        )
+        training_history: list[str] = []
+        seen_training: set[str] = set()
+        for occurred_at, same_time_events in groupby(training_events, key=lambda event: event.occurred_at):
+            same_time_items = list(dict.fromkeys(event.article_id for event in same_time_events))
+            new_items = [article_id for article_id in same_time_items if article_id not in seen_training]
+            if training_history and new_items:
+                history = article_history(training_history, articles, max_history)
+                consumed_prefix = seen_training | set(same_time_items)
+                for article_id in new_items:
+                    training_positives.append((history, article_id, consumed_prefix, occurred_at))
+            training_history.extend(same_time_items)
+            seen_training.update(same_time_items)
+
+        # Simulate a reader continuing after the global cutoff. Repeated reads
+        # update history, but the target must be a previously unseen article.
+        history_items = training_items.copy()
+        history_events = training_events.copy()
+        seen = set(training_items)
+        validation_events = [event for event in events if event.occurred_at >= validation_cutoff]
+        for occurred_at, same_time_events in groupby(validation_events, key=lambda event: event.occurred_at):
+            same_time_events = list(same_time_events)
+            same_time_items = list(dict.fromkeys(event.article_id for event in same_time_events))
+            new_items = [article_id for article_id in same_time_items if article_id not in seen]
+            if new_items:
+                validation_users.append(
+                    (
+                        article_history(history_items, articles, max_history),
+                        history_events.copy(),
+                        new_items,
+                        seen | set(same_time_items),
+                        occurred_at,
+                    )
+                )
+                break
+            history_items.extend(same_time_items)
+            history_events.extend(same_time_events)
+            seen.update(same_time_items)
 
     if max_train_positives:
         rng.shuffle(training_positives)
@@ -204,20 +263,46 @@ def build_examples(
 
     training: list[Example] = []
     for history, positive_id, consumed, available_at in training_positives:
-        training.append(Example(history, positive_id, articles[positive_id].features, 1, -1))
+        training.append(
+            Example(history, positive_id, articles[positive_id].features, articles[positive_id].published_at, 1, -1)
+        )
         for negative_id in sample_negatives(
             published_ids, publication_times, articles, available_at, consumed, negatives_per_positive, rng
         ):
-            training.append(Example(history, negative_id, articles[negative_id].features, 0, -1))
+            training.append(
+                Example(history, negative_id, articles[negative_id].features, articles[negative_id].published_at, 0, -1)
+            )
 
     validation: list[Example] = []
-    for group, (history, positive_id, consumed, available_at) in enumerate(validation_users):
-        validation.append(Example(history, positive_id, articles[positive_id].features, 1, group))
+    for group, (history, history_events, positive_ids, consumed, available_at) in enumerate(validation_users):
+        affinity = affinity_at(history_events, articles, available_at, half_life_days=affinity_half_life_days)
+        for positive_id in positive_ids:
+            validation.append(
+                Example(
+                    history,
+                    positive_id,
+                    articles[positive_id].features,
+                    articles[positive_id].published_at,
+                    1,
+                    group,
+                    feed_score(articles[positive_id], affinity, available_at),
+                )
+            )
         for negative_id in sample_negatives(
             published_ids, publication_times, articles, available_at, consumed, validation_negatives, rng
         ):
-            validation.append(Example(history, negative_id, articles[negative_id].features, 0, group))
-    return training, validation, popularity
+            validation.append(
+                Example(
+                    history,
+                    negative_id,
+                    articles[negative_id].features,
+                    articles[negative_id].published_at,
+                    0,
+                    group,
+                    feed_score(articles[negative_id], affinity, available_at),
+                )
+            )
+    return training, validation, popularity, validation_cutoff
 
 
 class RankingDataset(Dataset):
@@ -251,7 +336,21 @@ class PairCollator:
 
 
 def ranking_metrics(examples: list[Example], scores: list[float]) -> dict[str, float]:
-    predictions = torch.tensor(scores, dtype=torch.float32)
+    ordered_scores = [0.0] * len(examples)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for index, example in enumerate(examples):
+        groups[example.group].append(index)
+    for indexes in groups.values():
+        # Use freshness, then article ID, for tied scores so retrieval metrics
+        # do not depend on the input row order.
+        ranked = sorted(
+            indexes,
+            key=lambda index: (-scores[index], -examples[index].published_at, examples[index].article_id),
+        )
+        for rank, index in enumerate(ranked):
+            ordered_scores[index] = float(len(ranked) - rank)
+
+    predictions = torch.tensor(ordered_scores, dtype=torch.float32)
     targets = torch.tensor([example.label for example in examples], dtype=torch.long)
     indexes = torch.tensor([example.group for example in examples], dtype=torch.long)
     return {
@@ -274,6 +373,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-valid-users", type=int, default=200)
     parser.add_argument("--negatives-per-positive", type=int, default=4)
     parser.add_argument("--validation-negatives", type=int, default=49)
+    parser.add_argument("--validation-fraction", type=float, default=0.2)
+    parser.add_argument(
+        "--affinity-half-life-days",
+        type=int,
+        default=DEFAULT_AFFINITY_HALF_LIFE_DAYS,
+        help="match TOKULY_NEWS_AFFINITY_HALF_LIFE_DAYS when comparing the feed baseline",
+    )
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
@@ -294,10 +400,14 @@ def main() -> None:
         raise ValueError("history, max-length, batch-size, epochs, and negative counts must be positive")
     if args.max_train_positives < 0 or args.max_valid_users < 0:
         raise ValueError("max-train-positives and max-valid-users cannot be negative")
+    if not 0 < args.validation_fraction < 1:
+        raise ValueError("validation-fraction must be between 0 and 1")
+    if args.affinity_half_life_days < 1:
+        raise ValueError("affinity-half-life-days must be positive")
 
     articles = read_articles(args.dataset_dir / "articles.json")
     sequences = read_sequences(args.dataset_dir / "interactions.json", articles)
-    training, validation, popularity = build_examples(
+    training, validation, popularity, validation_cutoff = build_examples(
         sequences,
         articles,
         max_history=args.max_history,
@@ -305,10 +415,12 @@ def main() -> None:
         max_valid_users=args.max_valid_users,
         negatives_per_positive=args.negatives_per_positive,
         validation_negatives=args.validation_negatives,
+        validation_fraction=args.validation_fraction,
+        affinity_half_life_days=args.affinity_half_life_days,
         seed=args.seed,
     )
     if not training or not validation:
-        raise ValueError("the dataset needs usable article metadata and at least three interactions for some users")
+        raise ValueError("the dataset needs metadata, pre-cutoff history, and unseen post-cutoff interactions")
 
     args.output.mkdir(parents=True, exist_ok=True)
     tokenizer = AutoTokenizer.from_pretrained(args.model)
@@ -344,6 +456,9 @@ def main() -> None:
         "popularity_baseline": ranking_metrics(
             validation, [float(popularity[example.article_id]) for example in validation]
         ),
+        "feed_score_category_proxy_baseline": ranking_metrics(
+            validation, [example.fallback_score for example in validation]
+        ),
     }
 
     trainer.save_model(str(args.output))
@@ -352,10 +467,15 @@ def main() -> None:
         "dataset": "Informfully IDEA",
         "base_model": args.model,
         "device": str(training_args.device),
+        "max_history": args.max_history,
+        "max_length": args.max_length,
+        "validation_fraction": args.validation_fraction,
+        "affinity_half_life_days": args.affinity_half_life_days,
+        "validation_cutoff_utc": datetime.fromtimestamp(validation_cutoff, timezone.utc).isoformat(),
         "train_pairs": len(training),
         "validation_users": len({example.group for example in validation}),
         "metrics": metrics,
-        "evaluation": "one held-out next interaction per user ranked against sampled articles published by the interaction time",
+        "evaluation": "first unseen post-cutoff articles ranked against time-available sampled articles; ties use publication time then article ID",
     }
     (args.output / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))

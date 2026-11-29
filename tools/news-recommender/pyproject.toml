@@ -5,5 +5,8 @@ description = "Offline Transformer fine-tuning experiments for Tokuly news recom
 requires-python = ">=3.11,<3.15"
 dependencies = ["accelerate>=1,<2", "torch>=2.15,<3", "torchmetrics>=1.8,<2", "transformers>=4.51,<5"]
 
+[project.optional-dependencies]
+export = ["optimum-onnx[onnxruntime]>=0.0.3,<1"]
+
 [tool.uv]
 package = false

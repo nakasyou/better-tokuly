@@ -1,6 +1,6 @@
 # News recommender experiment
 
-This offline experiment fine-tunes a multilingual BERT ranker on the publicly released Informfully IDEA news dataset. It uses article outlet/category metadata and the dataset's interaction records to form next-article examples, then compares the model with a popularity baseline. It does not pass scraped article titles or leads to the model, and it does not read Tokuly's database or use Tokuly user data. IDEA covers UK news in English, so this benchmark says nothing about ranking quality for Japanese Tokuly feeds.
+This offline experiment fine-tunes a multilingual BERT ranker on the publicly released Informfully IDEA news dataset. It uses article outlet/category metadata and the dataset's interaction records to form next-article examples, then compares the model with popularity and a proxy that applies Tokuly's freshness/tag-affinity score to the dataset's categories. It does not pass scraped article titles or leads to the model, and it does not read Tokuly's database or use Tokuly user data. IDEA covers UK news in English, so this benchmark says nothing about ranking quality for Japanese Tokuly feeds.
 
 ## Run locally
 
@@ -12,7 +12,9 @@ Clone the public dataset repository, then run the experiment from the project ro
 
 The script uses Hugging Face Trainer, which selects Apple's MPS device when available, CUDA on supported Linux machines, or CPU otherwise. Pass --cpu to force CPU. The default model is google-bert/bert-base-multilingual-cased.
 
-The default run samples up to 3,000 positive training examples, uses four articles published by each event time and not yet seen in that prefix as training negatives, and holds out one final interaction per user. It ranks each held-out positive against 49 sampled articles that were published by that interaction time and had not been read by that user. The validation users are sampled deterministically with the configured seed. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics. These sampled-candidate results are an offline experiment, not a production quality claim.
+The default run samples up to 3,000 positive training examples and uses four articles published by each event time and not yet seen in that prefix as training negatives. A single global timestamp cutoff separates roughly the earliest 80% of interactions for training from later interactions for validation, so neither model training nor the popularity baseline sees post-cutoff events. For each validation user, it ranks their first unseen post-cutoff article against 49 sampled articles that were published by that interaction time and had not appeared in the user's history. Unseen articles clicked at the same timestamp are treated as simultaneous positives in one slate. Validation users are sampled deterministically with the configured seed. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics; tied scores break by newest publication time and then article ID. These sampled-candidate results are an offline experiment, not a production quality claim.
+
+The category proxy applies the current deterministic feed score: 36-hour article freshness half-life, plus click-only category affinity with a configurable decay half-life (30 days by default), bounded tag scores, and the feed's interest gain and clamp. IDEA lacks Tokuly's source defaults and title/summary-derived tags, so this is not a full replay of the production feed. Random exploration slots are excluded because this compares deterministic retrieval scores. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics; tied scores break by newest publication time and then article ID. These sampled-candidate results are an offline experiment, not a production quality claim.
 
 ## Data and model licenses
 
@@ -22,4 +24,12 @@ The Informfully repository licenses its contents under MIT; the IDEA paper is CC
 - Dataset paper: [IDEA – Informfully Dataset with Enhanced Attributes](https://ceur-ws.org/Vol-3898/paper1.pdf)
 - Base model: [google-bert/bert-base-multilingual-cased](https://huggingface.co/google-bert/bert-base-multilingual-cased)
 
-Model weights and metrics stay under the local artifacts/ directory and are excluded from Docker build contexts. This experiment does not change the Rust feed ranking; a production model and its non-ML fallback need separate work.
+Model weights and metrics stay under the local artifacts/ directory and are excluded from Docker build contexts. The offline experiment does not access Tokuly's database or collect Tokuly user data.
+
+## Export for the Rust ranker
+
+After training, export the local checkpoint to the runtime format:
+
+    uv run --project tools/news-recommender --extra export --python 3.14 python tools/news-recommender/export_onnx.py
+
+The output directory contains `model.onnx`, `tokenizer.json`, and a checksum- and feature-versioned `manifest.json`. Only publish a model artifact after held-out evaluation shows a useful improvement over the feed-score category proxy; keep weights outside the repository and Docker build context. Set `TOKULY_NEWS_RANKER_MODEL_DIR` to the mounted directory to enable inference. If it is unset or the artifact cannot load, the existing non-ML ranking remains active. The ranker uses recent local click history only for each request; that history is not exported to the training pipeline.
