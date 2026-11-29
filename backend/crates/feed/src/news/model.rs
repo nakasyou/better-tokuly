@@ -187,7 +187,7 @@ impl NewsRanker {
         ensure!(shape[1] == 2, "news model must return negative and positive logits");
         // Training validation ranks by the positive-class probability, whose
         // binary-logit ordering is equivalent to positive minus negative.
-        let scores: Vec<f32> = values.chunks_exact(2).map(|pair| pair[1] - pair[0]).collect();
+        let scores: Vec<f32> = values.as_chunks::<2>().0.iter().map(|pair| pair[1] - pair[0]).collect();
         ensure!(
             scores.len() == batch_size && scores.iter().all(|score| score.is_finite()),
             "news model returned invalid logits"
