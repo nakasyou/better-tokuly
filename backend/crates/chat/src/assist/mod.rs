@@ -32,10 +32,12 @@ use crate::{
     model::{MSG, MessageRow, msg},
 };
 
+pub(crate) mod agent;
 pub(crate) mod bot;
 pub(crate) mod providers;
 pub(crate) mod settings;
 mod svc;
+pub(crate) mod tools;
 
 use providers::{Anthropic, Endpoint, Failure, OpenAi, Provider, Task};
 use settings::{NoRoute, Route};

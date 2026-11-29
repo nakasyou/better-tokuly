@@ -1,5 +1,12 @@
 import type { Page } from "@playwright/test";
-import { holdAiProvider, offerStub, type Stub, startStub, withdrawStub } from "./local-ai";
+import {
+  type BotTurn,
+  holdAiProvider,
+  offerStub,
+  type Stub,
+  startBotStub,
+  withdrawStub,
+} from "./local-ai";
 import {
   type Account,
   adminAccount,
@@ -22,8 +29,19 @@ const CONVERSATIONS = "tokuly.chat.v1.ConversationService";
 
 /** What the stand-in says as the bot; everything else it is not asked here. */
 const BOT_ANSWER = "駅前のカフェ、めっちゃおすすめだよ☕✨";
-const answers = (system: string) =>
-  system.includes("Tokuly Bot") ? { reply: BOT_ANSWER } : { text: "?" };
+/**
+ * The stand-in's answers. A question with 予定 calls `my_plans` when the bot
+ * offers it, and then says where the first plan is.
+ */
+function answers({ prompt, tools, toolResult }: BotTurn): string | { call: string } {
+  if (toolResult !== undefined) {
+    const { plans } = JSON.parse(toolResult) as { plans: { place?: string }[] };
+    return `集合は${plans[0]?.place ?? "わからない"}だよ！`;
+  }
+  const question = prompt.split("<question>")[1] ?? "";
+  if (question.includes("予定") && tools.includes("my_plans")) return { call: "my_plans" };
+  return BOT_ANSWER;
+}
 
 const composer = (page: Page) => page.getByRole("textbox", { name: "メッセージを入力" });
 
@@ -39,7 +57,7 @@ async function withBot(
 ): Promise<void> {
   const release = await holdAiProvider();
   const admin = await adminAccount(request);
-  const stub = await startStub(answers);
+  const stub = await startBotStub(answers);
   try {
     await offerStub(request, admin, stub);
     await run(stub, admin);
@@ -123,5 +141,54 @@ test("in a group, Tokuly Bot answers when mentioned", async ({ page, request, me
     await expect(answer).toBeVisible();
     await expect(answer.getByTestId("bot-badge")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("bot-group.png") });
+  });
+});
+
+test("with the person's leave, Tokuly Bot answers from their plans in its conversation", async ({
+  page,
+  request,
+  me,
+}, testInfo) => {
+  await withBot(request, async (stub) => {
+    const tomorrow = new Date(Date.now() + 24 * 3600_000).toISOString();
+    await rpc(
+      request,
+      "tokuly.plans.v1.PlanService/CreatePlan",
+      {
+        title: "カラオケ",
+        time: { startAt: tomorrow, timeZone: "Asia/Tokyo" },
+        place: { name: "渋谷駅 ハチ公前" },
+      },
+      me,
+    );
+
+    // Off until the person turns it on, in the AI settings.
+    await page.goto("/settings/chat-ai");
+    const toggle = page
+      .getByTestId("bot-settings")
+      .getByRole("switch", { name: "自分の予定を見ていい" });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await toggle.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("bot-plans-setting.png") });
+
+    await page
+      .getByTestId("bot-settings")
+      .getByRole("button", { name: "Tokuly Bot に話しかける" })
+      .click();
+    await expect(page.getByTestId("conversation-title")).toHaveText("Tokuly Bot");
+    await send(page, "明日の予定の集合どこだっけ？");
+    await expect(
+      page.getByTestId("message").filter({ hasText: "集合は渋谷駅 ハチ公前だよ！" }),
+    ).toBeVisible();
+    // The first plan earned a badge, whose card may lie over the conversation.
+    const badge = page.getByRole("button", { name: "とじる" });
+    if (await badge.isVisible()) await badge.click();
+    await page.screenshot({ path: testInfo.outputPath("bot-plans-answer.png") });
+    // The bot looked, and what it sent stayed nameless.
+    const sent = JSON.stringify(stub.requests.at(-1)?.body ?? {});
+    expect(sent).toContain("カラオケ");
+    expect(sent).not.toContain(me.handle);
   });
 });

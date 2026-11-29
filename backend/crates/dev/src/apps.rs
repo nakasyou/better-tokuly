@@ -56,7 +56,7 @@ macro_rules! select_apps {
     () => {
         "SELECT p.id, p.owner_id, p.name, p.description, p.icon, p.homepage_url, p.privacy_policy_url, p.redirect_uris, p.scopes, p.confidential, p.device_flow, \
          p.secret_hash, p.secret_hint, p.previous_secret_hash, p.previous_secret_expires_at, p.status, p.disabled_reason, p.created_at, p.updated_at, \
-         (SELECT count(*) FROM dev_authorizations a WHERE a.app_id = p.id) AS user_count, \
+         (SELECT count(*) FROM dev_oauth_consents a WHERE a.client_id = p.id::text) AS user_count, \
          COALESCE(w.banned_at IS NULL AND w.deleted_at IS NULL, false) AS owner_active, \
          w.birthdate AS owner_birthdate, COALESCE(w.time_zone, 'UTC') AS owner_time_zone \
          FROM dev_apps p LEFT JOIN users w ON w.id = p.owner_id"
@@ -466,14 +466,15 @@ impl AppService for Dev {
             let after: Option<(Option<Time>, Uuid)> = page.decode()?;
             let (after_used, after_id) = after.unzip();
             let mut rows: Vec<(Uuid, Uuid, Vec<String>, Time, Option<Time>)> = sqlx::query_as(
-                "SELECT id, user_id, scopes, created_at, last_used_at FROM dev_authorizations
-                 WHERE app_id = $1
+                "SELECT listed_id AS id, subject::uuid, string_to_array(record->>'scope', ' '),
+                        to_timestamp(granted_at_ns / 1e9), last_used_at FROM dev_oauth_consents
+                 WHERE client_id = $1::text
                    AND ($3::uuid IS NULL
-                        OR (last_used_at IS NOT NULL AND $2::timestamptz IS NOT NULL AND (last_used_at, id) < ($2, $3))
-                        OR (last_used_at IS NULL AND ($2::timestamptz IS NOT NULL OR id < $3)))
-                 ORDER BY last_used_at DESC NULLS LAST, id DESC LIMIT $4",
+                        OR (last_used_at IS NOT NULL AND $2::timestamptz IS NOT NULL AND (last_used_at, listed_id) < ($2, $3))
+                        OR (last_used_at IS NULL AND ($2::timestamptz IS NOT NULL OR listed_id < $3)))
+                 ORDER BY last_used_at DESC NULLS LAST, listed_id DESC LIMIT $4",
             )
-            .bind(app.id)
+            .bind(app.id.to_string())
             .bind(after_used.flatten())
             .bind(after_id)
             .bind(page.fetch())

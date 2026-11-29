@@ -168,7 +168,10 @@ bundled: purchases go through a pluggable provider interface, with a built-in
   draft in another tone, suggest replies, translate a message.
 - Tokuly Bot (with AI assist): an AI account (`@tokuly_bot`, bot badge) that
   answers in its DM and in groups when mentioned, reading only the messages of
-  people who allow AI use; off by default for minors.
+  people who allow AI use; off by default for minors. With the person's
+  leave, tool by tool, it looks at their own things in its DM (never in a
+  group): their plans (「明日の集合どこだっけ？」), through the plans domain's
+  read API for assistants.
 - Realtime `ChatEvent`; push notifications collapsed per conversation.
 
 ## notes — ノート・ストーリー（記憶）
@@ -383,6 +386,9 @@ what the other domains emit.
   birthday; "days since" with milestones (100 days, half a year, a year) for
   friendships and couples; shared with chosen people or pinned to the profile.
 - A calendar view: my month of plans, polls, countdowns and friends' birthdays.
+- For a person's own assistant (Tokuly Bot, with their leave): their plans that
+  are not over, as title, time, place and their own answer only
+  (`Plans::plans_for_assistant`; no other people, descriptions or comments).
 
 ## school — 時間割・勉強・テスト
 

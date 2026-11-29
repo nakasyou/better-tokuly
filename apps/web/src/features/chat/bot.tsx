@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { chat, common } from "@tokuly/api";
+import { chat, type common } from "@tokuly/api";
 import { botHint } from "@tokuly/core/chat";
 import { Bot, ChevronRight, MessageCircle } from "lucide-react";
 import { useState } from "react";
@@ -113,6 +113,9 @@ export function BotSettingsSection({
   const change = useAssistSettingsChange((enabled: boolean) =>
     assistClient().setBotEnabled({ enabled }),
   );
+  const changePlans = useAssistSettingsChange((allowed: boolean) =>
+    assistClient().setBotToolAllowed({ tool: chat.BotTool.PLANS, allowed }),
+  );
   if (!settings.bot) return null;
   return (
     <section className="rounded-card bg-surface p-4" data-testid="bot-settings">
@@ -132,6 +135,14 @@ export function BotSettingsSection({
           checked={settings.botEnabled}
           disabled={change.isPending}
           onChange={(enabled) => change.mutate(enabled)}
+        />
+        {/* What it may look at, the asker's own things, each with their leave (off until turned on). */}
+        <SwitchRow
+          label={t("bot.plansTool")}
+          hint={t("bot.plansToolHint")}
+          checked={settings.botToolsAllowed.includes(chat.BotTool.PLANS)}
+          disabled={!settings.botEnabled || changePlans.isPending}
+          onChange={(allowed) => changePlans.mutate(allowed)}
         />
       </div>
       <Button

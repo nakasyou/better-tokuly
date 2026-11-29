@@ -183,6 +183,7 @@ export default {
   AI_TURNED_OFF: "AI assist is off. Turn it on in settings",
   BOT_BLOCKED: "You blocked Tokuly Bot. Unblock it to talk to it",
   BOT_TURNED_OFF: "Tokuly Bot is off. Turn it on in the AI assist settings",
+  BOT_TOOL_INVALID: "That tool isn't available",
   AI_UNAVAILABLE: "The AI can't answer right now. Try again in a moment",
   ALREADY_JOINED: "You're already in this call",
   API_KEY_INVALID: "That doesn't look like an API key (no spaces, at least 8 characters)",

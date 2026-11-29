@@ -32,6 +32,7 @@ use tokuly_proto::{
 
 mod anniversaries;
 mod anniversary_svc;
+pub mod assistant;
 mod birthdays;
 mod calendar;
 mod checklist;
@@ -56,6 +57,7 @@ mod profile;
 mod split;
 mod subject;
 
+pub use assistant::{AssistantPlan, PlanAnswer, PlanWhen};
 pub use config::PlansConfig;
 pub use maintenance::WorkDone;
 

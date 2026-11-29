@@ -515,6 +515,9 @@ export default {
     enabledHint:
       "オフにすると、話しかけても答えないよ。18歳未満ははじめオフ、18歳以上ははじめオン。",
     defaultNote: "いまは年齢にあわせた初期設定だよ",
+    plansTool: "自分の予定を見ていい",
+    plansToolHint:
+      "オンにすると、Tokuly Bot とのDMで「明日の集合どこだっけ？」みたいに聞いたとき、あなたの予定（タイトル・日時・場所・出欠）を見て答えてくれるよ。いっしょに行く人の名前やメモは見ないし、グループでは使わないよ。",
     invite: "Tokuly Bot を招待",
     invited: "Tokuly Bot がグループに入ったよ！ @tokuly_bot で話しかけてね",
     offTitle: "Tokuly Bot はオフになってるよ",

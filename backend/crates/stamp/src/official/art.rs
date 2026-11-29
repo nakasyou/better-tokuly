@@ -498,12 +498,17 @@ mod tests {
 
     #[test]
     fn hearts_and_sparkles_are_where_they_are_drawn() {
-        let heart = heart(pt(50.0, 50.0), 10.0);
-        assert!(heart.distance(pt(50.0, 50.0)) < 0.0);
-        assert!(heart.distance(pt(50.0, 59.0)) < 0.0, "the tip points down");
-        assert!(heart.distance(pt(50.0, 35.0)) > 0.0, "the notch between the lobes");
-        let sparkle = sparkle(pt(50.0, 50.0), 10.0);
-        assert!(sparkle.distance(pt(58.0, 50.0)) < 0.0 && sparkle.distance(pt(50.0, 42.0)) < 0.0);
-        assert!(sparkle.distance(pt(57.0, 57.0)) > 0.0, "nothing on the diagonals");
+        let covered = |shape: Shape, x: u32, y: u32| {
+            let mut scene = Scene::new();
+            scene.paint(shape, INK);
+            scene.render(100)[((y * 100 + x) * 4 + 3) as usize] > 0
+        };
+        let heart = || heart(pt(50.0, 50.0), 10.0);
+        assert!(covered(heart(), 50, 50));
+        assert!(covered(heart(), 50, 58), "the tip points down");
+        assert!(!covered(heart(), 50, 35), "the notch between the lobes");
+        let sparkle = || sparkle(pt(50.0, 50.0), 10.0);
+        assert!(covered(sparkle(), 57, 50) && covered(sparkle(), 50, 43));
+        assert!(!covered(sparkle(), 57, 57), "nothing on the diagonals");
     }
 }

@@ -739,6 +739,7 @@ impl Chat {
             bot: bot.into(),
             bot_enabled,
             bot_enabled_is_default: !user.bot_chosen,
+            bot_tools_allowed: self.bot_tools_allowed(user_id).await?.into_iter().map(Into::into).collect(),
             ..Default::default()
         })
     }

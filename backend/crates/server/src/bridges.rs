@@ -12,7 +12,7 @@ use std::{
 use async_trait::async_trait;
 use sqlx::PgConnection;
 use tokuly_admin::{HiddenOwners, ReportEvidence, ReportedSubjects};
-use tokuly_chat::Chat;
+use tokuly_chat::{BotPlan, Chat, PersonalPlans};
 use tokuly_community::Community;
 use tokuly_core::{outbound::Localized, prelude::*, subject::SubjectInfo};
 use tokuly_dev::{ConversationNotices, Friendships, ImageStore};
@@ -44,6 +44,7 @@ pub fn connect(core: &Core, domains: &Domains) {
     domains.admin.set_reported_subjects(Arc::new(ReportedForModerators { engagement: domains.engagement.clone() }));
     domains.shorts.set_clip_directory(Arc::new(ClipsForShorts { core: core.clone() }));
     domains.federation.set_public_notes(Arc::new(NotesForFederation { notes: domains.notes.clone() }));
+    domains.chat.set_personal_plans(Arc::new(PlansForTheBot { plans: domains.plans.clone() }));
     domains.federation.set_remote_timeline(Arc::new(PostsFromOtherServers { core: core.clone() }));
 }
 
@@ -414,5 +415,39 @@ impl tokuly_identity::ProfileExtension for AudienceForProfiles {
 
     async fn locked_among(&self, owners: &[Uuid]) -> AppResult<std::collections::HashSet<Uuid>> {
         tokuly_social::graph::locked_among(&self.core, owners).await
+    }
+}
+
+/// A person's plans for Tokuly Bot, once they let it look (`BOT_TOOL_PLANS`):
+/// the chat domain asks, the plans domain answers with what an assistant may
+/// be told.
+struct PlansForTheBot {
+    plans: tokuly_plans::Plans,
+}
+
+#[async_trait]
+impl PersonalPlans for PlansForTheBot {
+    async fn plans_for_assistant(&self, user_id: Uuid) -> AppResult<Vec<BotPlan>> {
+        use tokuly_plans::PlanAnswer;
+        let plans = self.plans.plans_for_assistant(user_id).await?;
+        Ok(plans
+            .into_iter()
+            .map(|plan| BotPlan {
+                title: plan.title,
+                emoji: plan.emoji,
+                when: plan.when.describe(),
+                place: plan.place_name,
+                address: plan.place_address,
+                my_answer: match plan.answer {
+                    PlanAnswer::Invited => "invited",
+                    PlanAnswer::Going => "going",
+                    PlanAnswer::Maybe => "maybe",
+                    PlanAnswer::Waitlisted => "waitlisted",
+                },
+                hosting: plan.hosting,
+                organizer_ids: plan.organizer_ids,
+                details_withheld: false,
+            })
+            .collect())
     }
 }

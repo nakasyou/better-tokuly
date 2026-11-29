@@ -265,6 +265,7 @@ const TABLE: &[(&str, &[(&str, Rule, Caller)])] = &[
         ("OpenBotConversation", Write, SignedIn),
         // A minors' default, like the consent.
         ("SetBotEnabled", Session, SignedIn),
+        ("SetBotToolAllowed", Session, SignedIn),
     ]),
     ("tokuly.chat.v1.AssistAdminService", &[
         ("GetAssistInstance", Session, SignedIn),

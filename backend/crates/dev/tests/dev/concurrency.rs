@@ -234,8 +234,8 @@ async fn consent_given_many_times_at_once_is_one_authorization() {
     let app = create_app(&ctx, &dana, &["identity:read"], CONFIDENTIAL).await;
     let codes = at_once(POOL_SIZE + 3, |_| authorize(&ctx, &user, &app, "identity:read")).await;
     assert_eq!(codes.len(), POOL_SIZE + 3);
-    let authorizations: i64 = sqlx::query_scalar("SELECT count(*) FROM dev_authorizations WHERE user_id = $1")
-        .bind(user.id)
+    let authorizations: i64 = sqlx::query_scalar("SELECT count(*) FROM dev_oauth_consents WHERE subject = $1")
+        .bind(user.id.to_string())
         .fetch_one(&ctx.app.core.db)
         .await
         .unwrap();

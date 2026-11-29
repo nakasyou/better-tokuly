@@ -65,9 +65,11 @@ impl Dev {
         self.revoke_tokens_created_by(user_id, "banned", Some(banned_at)).await?;
         self.revoke_tokens_of(user_id, "banned", Some(banned_at)).await?;
         let apps: Vec<Uuid> =
-            sqlx::query_scalar("SELECT app_id FROM dev_authorizations WHERE user_id = $1 AND created_at <= $2")
-                .bind(user_id)
-                .bind(banned_at)
+            sqlx::query_scalar(
+                "SELECT client_id::uuid FROM dev_oauth_consents WHERE subject = $1::text AND to_timestamp(granted_at_ns / 1e9) <= $2",
+            )
+            .bind(user_id.to_string())
+            .bind(banned_at)
                 .fetch_all(&self.core.db)
                 .await?;
         for app_id in apps {
@@ -133,7 +135,6 @@ impl Dev {
             .execute(&mut *tx)
             .await?;
         for table in [
-            "dev_authorizations WHERE user_id",
             "dev_mini_app_grants WHERE user_id",
             "dev_webhooks WHERE account_id",
             "dev_tokens WHERE user_id",
@@ -240,8 +241,9 @@ impl DataExporter for DevExporter {
                  FROM dev_apps WHERE owner_id = $1 ORDER BY id"
             ).await?,
             "authorized_applications": section(
-                "SELECT jsonb_build_object('app_id', a.app_id, 'app_name', p.name, 'scopes', a.scopes, 'authorized_at', a.created_at, 'last_used_at', a.last_used_at)
-                 FROM dev_authorizations a JOIN dev_apps p ON p.id = a.app_id WHERE a.user_id = $1 ORDER BY a.id"
+                "SELECT jsonb_build_object('app_id', p.id, 'app_name', p.name, 'scopes', string_to_array(a.record->>'scope', ' '),
+                        'authorized_at', to_timestamp(a.granted_at_ns / 1e9), 'last_used_at', a.last_used_at)
+                 FROM dev_oauth_consents a JOIN dev_apps p ON p.id::text = a.client_id WHERE a.subject = $1::uuid::text ORDER BY a.listed_id"
             ).await?,
             "mini_apps": section(
                 "SELECT jsonb_build_object('app_id', m.app_id, 'name', m.name, 'launch_url', m.launch_url, 'scopes', m.scopes, 'review_state', m.review_state,

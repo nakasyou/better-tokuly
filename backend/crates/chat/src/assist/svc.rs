@@ -182,6 +182,21 @@ impl AssistService for Chat {
         })
         .await
     }
+
+    async fn set_bot_tool_allowed(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, SetBotToolAllowedRequest>,
+    ) -> ServiceResult<SetBotToolAllowedResponse> {
+        handle(async {
+            let user_id = ctx.user_id()?;
+            let tool = super::tools::known_tool(&request.tool)?;
+            self.save_bot_tool_allowed(user_id, tool, request.allowed).await?;
+            let settings = self.ai_settings_view(user_id).await?;
+            ok(SetBotToolAllowedResponse { settings: settings.into(), ..Default::default() })
+        })
+        .await
+    }
 }
 
 impl AssistAdminService for Chat {

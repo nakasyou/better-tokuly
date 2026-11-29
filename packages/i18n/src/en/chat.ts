@@ -520,6 +520,9 @@ export default {
     enabled: "Talk with Tokuly Bot",
     enabledHint: "When off, it won't answer you. Off at first under 18, on at first for adults.",
     defaultNote: "This is the default for your age",
+    plansTool: "Let it see my plans",
+    plansToolHint:
+      'When on, ask in your DM with Tokuly Bot things like "where are we meeting tomorrow?" and it looks at your plans (title, time, place, your answer) to reply. It never sees who else is going or the notes, and never uses them in groups.',
     invite: "Invite Tokuly Bot",
     invited: "Tokuly Bot joined the group! Mention @tokuly_bot to talk to it",
     offTitle: "Tokuly Bot is off",

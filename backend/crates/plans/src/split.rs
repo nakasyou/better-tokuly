@@ -152,7 +152,7 @@ fn settled_groups(open: &[(Uuid, i64)]) -> Vec<Vec<(Uuid, i64)>> {
         let mut most = 0;
         let mut rest = mask;
         while rest != 0 {
-            let bit = rest & rest.wrapping_neg();
+            let bit = rest.isolate_lowest_one();
             most = most.max(best[mask ^ bit]);
             rest ^= bit;
         }

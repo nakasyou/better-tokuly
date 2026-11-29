@@ -67,6 +67,7 @@ mod subjects;
 mod workers;
 
 pub use assist::bot::{BOT_HANDLE, BotReplyJob, JOB_BOT_REPLY};
+pub use assist::tools::{BotPlan, PersonalPlans};
 pub use calls::{CONNECT_GRACE_SECONDS, MAX_RINGING_GROUP_MEMBERS};
 pub use config::ChatConfig;
 pub use conversations::direct_members;
@@ -88,6 +89,8 @@ pub struct ChatInner {
     pub(crate) livekit: Option<tokuly_core::livekit::LiveKit>,
     /// Tokuly Bot's account, once looked up.
     pub(crate) bot: tokio::sync::OnceCell<Uuid>,
+    /// The plans domain, for Tokuly Bot's `BOT_TOOL_PLANS` (see `Chat::set_personal_plans`).
+    pub(crate) personal_plans: std::sync::RwLock<Option<Arc<dyn assist::tools::PersonalPlans>>>,
 }
 
 /// The chat domain. Cheap to clone.
@@ -114,7 +117,14 @@ impl Chat {
             "TOKULY_AI_ALLOW_LOOPBACK must not be set in production"
         );
         subjects::register(&core);
-        Ok(Self(Arc::new(ChatInner { core, identity, cfg, livekit, bot: tokio::sync::OnceCell::new() })))
+        Ok(Self(Arc::new(ChatInner {
+            core,
+            identity,
+            cfg,
+            livekit,
+            bot: tokio::sync::OnceCell::new(),
+            personal_plans: std::sync::RwLock::new(None),
+        })))
     }
 
     /// Registers the chat services on the Connect router.

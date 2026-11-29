@@ -14,7 +14,7 @@ async fn app() -> TestApp {
 
 async fn empty(app: &TestApp) {
     sqlx::query(
-        "TRUNCATE dev_oauth_clients, dev_oauth_device_grants, dev_oauth_codes, dev_oauth_access_tokens,
+        "TRUNCATE dev_oauth_clients, dev_oauth_consents, dev_oauth_device_grants, dev_oauth_codes, dev_oauth_access_tokens,
                   dev_oauth_refresh_tokens, dev_oauth_revocation_barriers",
     )
     .execute(&app.core.db)

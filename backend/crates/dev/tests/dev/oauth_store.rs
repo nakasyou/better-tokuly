@@ -162,3 +162,46 @@ async fn a_token_written_while_its_family_is_revoked_does_not_survive() {
         assert_eq!(store.put_token(token).await.unwrap(), WriteOutcome::RefusedRevoked, "the family stays closed");
     }
 }
+
+/// Migration 2404 turns every row of `dev_authorizations` into a consent
+/// record it builds in SQL; this is its expression over one such row, and
+/// the library must read what it builds.
+#[tokio::test]
+async fn an_authorization_moved_by_the_migration_is_a_consent_the_library_reads() {
+    let Ctx { app, .. } = start().await;
+    let (id, app_id, user_id) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let created_at = chrono::DateTime::parse_from_rfc3339("2026-11-02T03:04:05.123456Z").unwrap().to_utc();
+    let (record, granted_at_ns): (serde_json::Value, i64) = sqlx::query_as(
+        "SELECT jsonb_build_object(
+                    'consent_id', replace(a.id::text, '-', ''),
+                    'client_id', a.app_id::text,
+                    'subject', a.user_id::text,
+                    'scope', array_to_string(a.scopes, ' '),
+                    'resource', '[]'::jsonb,
+                    'granted_at', jsonb_build_object(
+                        'secs_since_epoch', floor(extract(epoch FROM a.created_at))::bigint,
+                        'nanos_since_epoch', extract(microseconds FROM a.created_at)::bigint % 1000000 * 1000),
+                    'authentication', NULL),
+                (floor(extract(epoch FROM a.created_at)) * 1000000000 + extract(microseconds FROM a.created_at)::bigint % 1000000 * 1000)::bigint
+         FROM (VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text[], $5::timestamptz)) AS a(id, app_id, user_id, scopes, created_at)",
+    )
+    .bind(id)
+    .bind(app_id)
+    .bind(user_id)
+    .bind(vec!["chat:read".to_owned(), "identity:read".to_owned()])
+    .bind(created_at)
+    .fetch_one(&app.core.db)
+    .await
+    .unwrap();
+    let consent: oauth_as::consent::ConsentRecord = serde_json::from_value(record).expect("a consent record");
+    assert_eq!(consent.consent_id.as_ref(), id.simple().to_string());
+    assert_eq!(
+        (consent.client_id.as_str(), consent.subject.as_ref()),
+        (app_id.to_string().as_str(), user_id.to_string().as_str())
+    );
+    assert!(consent.scope.contains("chat:read") && consent.scope.contains("identity:read") && consent.scope.len() == 2);
+    let granted: SystemTime = created_at.into();
+    assert_eq!(consent.granted_at, granted, "to the microsecond");
+    assert_eq!(granted_at_ns, granted.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as i64);
+    assert!(consent.resource.is_empty() && consent.authentication.is_none());
+}

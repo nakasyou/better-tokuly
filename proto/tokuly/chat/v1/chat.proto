@@ -1364,6 +1364,20 @@ service AssistService {
   // 「Tokuly Bot と話す」: whether Tokuly Bot answers the caller. Off by
   // default for a minor, on for an adult (stored when the account is made).
   rpc SetBotEnabled(SetBotEnabledRequest) returns (SetBotEnabledResponse);
+  // Lets Tokuly Bot use one of the caller's own things (a BotTool) when it
+  // answers them, or stops it. Each is off until the caller turns it on, and
+  // used only in the caller's direct conversation with the bot: in a group
+  // the answer would show it to everyone there.
+  // Errors: BOT_TOOL_INVALID.
+  rpc SetBotToolAllowed(SetBotToolAllowedRequest) returns (SetBotToolAllowedResponse);
+}
+
+// What Tokuly Bot may look at for the person it answers, with their leave.
+enum BotTool {
+  BOT_TOOL_UNSPECIFIED = 0;
+  // Their plans from yesterday on: title, time, place, their answer (not
+  // the other people in them, nor descriptions and comments).
+  BOT_TOOL_PLANS = 1;
 }
 
 // The AI services the assistant can send text to.
@@ -1431,6 +1445,8 @@ message AssistSettings {
   // True while the caller never chose (off for a minor, on for an adult,
   // stored when the account was made).
   bool bot_enabled_is_default = 11;
+  // What the caller lets Tokuly Bot use when it answers them.
+  repeated BotTool bot_tools_allowed = 12;
 }
 
 message GetAssistSettingsRequest {}
@@ -1486,6 +1502,15 @@ message SetBotEnabledRequest {
 }
 
 message SetBotEnabledResponse {
+  AssistSettings settings = 1;
+}
+
+message SetBotToolAllowedRequest {
+  BotTool tool = 1;
+  bool allowed = 2;
+}
+
+message SetBotToolAllowedResponse {
   AssistSettings settings = 1;
 }
 

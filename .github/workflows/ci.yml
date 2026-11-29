@@ -350,7 +350,7 @@ jobs:
   # Keep the declared MSRV (`rust-version` in backend/Cargo.toml) working on every backend
   # change. The demo's picker inference differs between it and the pinned toolchain.
   backend-msrv-build:
-    name: "Backend: MSRV check (Rust 1.95)"
+    name: "Backend: MSRV check (Rust 1.97.1)"
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
@@ -358,7 +358,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       # Overrides backend/rust-toolchain.toml.
-      RUSTUP_TOOLCHAIN: "1.95.0"
+      RUSTUP_TOOLCHAIN: "1.97.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -294,7 +294,7 @@ middleware:
 | `GET /reference/descriptor.binpb` | The `FileDescriptorSet` of the whole API. |
 
 The protocol is `oauth-as`'s (its HTTP service behind the three POST routes);
-its records are in `dev_oauth_*` (`oauth_store.rs`). The authorization
+its records are in `dev_oauth_*` (`oauth_store.rs`), what a person granted an application among them: the library's consent (`dev_oauth_consents`), widened by each approval and withdrawn with everything issued under it. The authorization
 endpoint is the web app's page `/oauth/authorize`, driven by
 `AuthorizationService`.
 

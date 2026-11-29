@@ -386,7 +386,7 @@ export default {
     },
     oauth: {
       title: "OAuth 2.1",
-      body: "An app acting for other people uses the OAuth 2.1 authorization code flow (PKCE `S256` required). Devices without a browser can use the device flow (RFC 8628). Access tokens are short-lived and refresh tokens rotate on every use.",
+      body: "An app acting for other people uses the OAuth 2.1 authorization code flow (PKCE `S256` required). Devices without a browser can use the device flow (RFC 8628). Access tokens are short-lived and refresh tokens rotate on every use. Refresh one at a time: of parallel refreshes with one token only one succeeds, and sending a used refresh token again ends the connection.",
       endpoints: "Endpoints",
     },
     webhooks: {

@@ -104,7 +104,9 @@ async fn video_becomes_hls_with_poster_storyboard_preview_and_mp4() {
     let master = text(&h, &info.hls_url).await;
     assert!(master.starts_with("#EXTM3U"));
     assert!(
-        master.contains("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\"") && master.contains("URI=\"audio/index.m3u8\""),
+        master.lines().any(|line| line.starts_with("#EXT-X-MEDIA:TYPE=AUDIO")
+            && line.contains("GROUP-ID=\"audio\"")
+            && line.contains("URI=\"audio/index.m3u8\"")),
         "{master}"
     );
     let listed = variants(&master);
@@ -119,7 +121,7 @@ async fn video_becomes_hls_with_poster_storyboard_preview_and_mp4() {
                 && attributes.contains("AUDIO=\"audio\""),
             "{attributes}"
         );
-        assert!(attributes.contains("FRAME-RATE=30.000") && attributes.contains("BANDWIDTH="), "{attributes}");
+        assert!(attributes.contains("FRAME-RATE=30,") && attributes.contains("BANDWIDTH="), "{attributes}");
         let (_, segments) = check_media_playlist(&h, &sibling(&info.hls_url, uri)).await;
         assert_eq!(segments, 1, "a 3 s clip fits one 4 s segment");
     }

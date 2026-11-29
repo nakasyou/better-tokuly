@@ -52,6 +52,7 @@ moxcms = "0.9.2"
 # Decoding of non-UTF-8 pages (Shift_JIS, EUC-JP...) for link previews.
 encoding_rs = "0.8.44"
 zip.workspace = true
+m3u8-rs.workspace = true
 
 [dev-dependencies]
 # An independent parser for the tc2231 cases of `Content-Disposition`.

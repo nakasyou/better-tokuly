@@ -182,6 +182,7 @@ export default {
   AI_TURNED_OFF: "AIアシストはオフになってるよ。設定でオンにしてね",
   BOT_BLOCKED: "Tokuly Bot をブロックしてるよ。話すにはブロックを解除してね",
   BOT_TURNED_OFF: "Tokuly Bot はオフになってるよ。AIアシストの設定でオンにしてね",
+  BOT_TOOL_INVALID: "このツールは使えないよ",
   AI_UNAVAILABLE: "AIがいま答えられません。少ししてからためしてね",
   ALREADY_JOINED: "もう通話に参加しています",
   API_KEY_INVALID: "APIキーの形がちがうみたい（空白なし・8文字以上）",

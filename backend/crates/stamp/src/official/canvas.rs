@@ -1,10 +1,12 @@
-//! A small vector rasterizer for the official stamp art.
+//! The official stamp art as vector pictures.
 //!
 //! A [`Scene`] is a stack of coloured [`Shape`]s on a 100×100 design canvas
-//! (x to the right, y down). Shapes are signed distance functions — negative
-//! inside, positive outside — which makes anti-aliasing a one-liner and lets
-//! the same scene be rendered crisply at any pixel size: the 512px stamp,
-//! the picker thumbnail and the tiny image a thumbhash is computed from.
+//! (x to the right, y down). It is written as SVG ([`Scene::to_svg`], with
+//! the `svg` crate: a designer can open and edit it) and drawn by resvg
+//! (tiny-skia) at any pixel size: the 512px stamp, the picker thumbnail and
+//! the tiny image a thumbhash is computed from.
+use resvg::{tiny_skia, usvg};
+use svg::node::element::{self as el, path::Data};
 
 /// Side length of the design canvas.
 pub const CANVAS: f32 = 100.0;
@@ -17,20 +19,6 @@ pub struct Point {
 
 pub const fn pt(x: f32, y: f32) -> Point {
     Point { x, y }
-}
-
-impl Point {
-    fn minus(self, other: Point) -> Point {
-        pt(self.x - other.x, self.y - other.y)
-    }
-
-    fn dot(self, other: Point) -> f32 {
-        self.x * other.x + self.y * other.y
-    }
-
-    fn length(self) -> f32 {
-        self.x.hypot(self.y)
-    }
 }
 
 /// A colour with straight (not premultiplied) alpha; channels are 0-1.
@@ -57,7 +45,7 @@ impl Color {
         Self { a, ..self }
     }
 
-    /// `#rrggbb`, as used for `Image.dominant_color`.
+    /// `#rrggbb`, as used for `Image.dominant_color` and in the SVG.
     pub fn hex(self) -> String {
         let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         format!("#{:02x}{:02x}{:02x}", channel(self.r), channel(self.g), channel(self.b))
@@ -81,8 +69,8 @@ pub enum Shape {
         to: Point,
         radius: f32,
     },
-    /// A stroke along part of a circle, from `start` to `end` degrees.
-    /// 0° points right and angles grow clockwise on screen (90° is down).
+    /// A stroke with round ends along part of a circle, from `start` to `end`
+    /// degrees. 0° points right and angles grow clockwise on screen (90° is down).
     Arc {
         center: Point,
         radius: f32,
@@ -103,103 +91,10 @@ pub enum Shape {
     Grow(Box<Shape>, f32),
 }
 
-/// An axis-aligned box: `(min, max)`.
-type Bounds = (Point, Point);
-
-impl Shape {
-    /// Signed distance from `p` to the shape's edge, in canvas units.
-    pub fn distance(&self, p: Point) -> f32 {
-        match self {
-            Shape::Circle { center, radius } => p.minus(*center).length() - radius,
-            Shape::Ellipse { center, rx, ry } => ellipse_distance(p.minus(*center), *rx, *ry),
-            Shape::Capsule { from, to, radius } => segment_distance(p, *from, *to) - radius,
-            Shape::Arc { center, radius, start, end, width } => {
-                arc_distance(p.minus(*center), *radius, *start, *end) - width / 2.0
-            }
-            Shape::Polygon { points, rounding } => polygon_distance(p, points) - rounding,
-            Shape::Union(shapes) => shapes.iter().map(|s| s.distance(p)).fold(f32::INFINITY, f32::min),
-            Shape::Clip(shape, mask) => shape.distance(p).max(mask.distance(p)),
-            Shape::Grow(shape, margin) => shape.distance(p) - margin,
-        }
-    }
-
-    /// A box that contains the shape; pixels outside it are skipped.
-    fn bounds(&self) -> Bounds {
-        let around =
-            |center: Point, dx: f32, dy: f32| (pt(center.x - dx, center.y - dy), pt(center.x + dx, center.y + dy));
-        let enclose = |points: &[Point], margin: f32| {
-            let min = points.iter().fold(pt(f32::INFINITY, f32::INFINITY), |m, p| pt(m.x.min(p.x), m.y.min(p.y)));
-            let max =
-                points.iter().fold(pt(f32::NEG_INFINITY, f32::NEG_INFINITY), |m, p| pt(m.x.max(p.x), m.y.max(p.y)));
-            (pt(min.x - margin, min.y - margin), pt(max.x + margin, max.y + margin))
-        };
-        match self {
-            Shape::Circle { center, radius } => around(*center, *radius, *radius),
-            Shape::Ellipse { center, rx, ry } => around(*center, *rx, *ry),
-            Shape::Capsule { from, to, radius } => enclose(&[*from, *to], *radius),
-            Shape::Arc { center, radius, width, .. } => around(*center, radius + width / 2.0, radius + width / 2.0),
-            Shape::Polygon { points, rounding } => enclose(points, *rounding),
-            Shape::Union(shapes) => {
-                let corners: Vec<Point> = shapes.iter().flat_map(|s| <[Point; 2]>::from(s.bounds())).collect();
-                enclose(&corners, 0.0)
-            }
-            Shape::Clip(shape, _) => shape.bounds(),
-            Shape::Grow(shape, margin) => {
-                let (min, max) = shape.bounds();
-                (pt(min.x - margin, min.y - margin), pt(max.x + margin, max.y + margin))
-            }
-        }
-    }
-}
-
-/// Distance to an ellipse centred on the origin. Exact on the outline and a
-/// good approximation near it, which is all anti-aliasing needs.
-fn ellipse_distance(p: Point, rx: f32, ry: f32) -> f32 {
-    let k0 = (p.x / rx).hypot(p.y / ry);
-    let k1 = (p.x / (rx * rx)).hypot(p.y / (ry * ry));
-    if k1 == 0.0 { -rx.min(ry) } else { k0 * (k0 - 1.0) / k1 }
-}
-
-fn segment_distance(p: Point, from: Point, to: Point) -> f32 {
-    let along = to.minus(from);
-    let length_squared = along.dot(along);
-    let t = if length_squared == 0.0 { 0.0 } else { (p.minus(from).dot(along) / length_squared).clamp(0.0, 1.0) };
-    p.minus(pt(from.x + along.x * t, from.y + along.y * t)).length()
-}
-
-/// Distance to the centre line of an arc around the origin.
-fn arc_distance(p: Point, radius: f32, start: f32, end: f32) -> f32 {
-    let angle = p.y.atan2(p.x).to_degrees();
-    // Bring the angle into [start, start + 360) to test it against the sweep.
-    let turned = start + (angle - start).rem_euclid(360.0);
-    if turned <= end {
-        return (p.length() - radius).abs();
-    }
-    let tip = |degrees: f32| pt(radius * degrees.to_radians().cos(), radius * degrees.to_radians().sin());
-    p.minus(tip(start)).length().min(p.minus(tip(end)).length())
-}
-
-/// Exact distance to a convex polygon given in either winding order.
-fn polygon_distance(p: Point, points: &[Point]) -> f32 {
-    let edges = || points.iter().zip(points.iter().cycle().skip(1));
-    let nearest = edges().map(|(a, b)| segment_distance(p, *a, *b)).fold(f32::INFINITY, f32::min);
-    // Inside a convex polygon the point is on the same side of every edge.
-    let side = |a: &Point, b: &Point| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-    let inside = edges().all(|(a, b)| side(a, b) >= 0.0) || edges().all(|(a, b)| side(a, b) <= 0.0);
-    if inside { -nearest } else { nearest }
-}
-
-#[derive(Debug, Clone)]
-struct Layer {
-    shape: Shape,
-    color: Color,
-    bounds: Bounds,
-}
-
 /// A picture: shapes painted in order, later ones on top.
 #[derive(Debug, Clone, Default)]
 pub struct Scene {
-    layers: Vec<Layer>,
+    layers: Vec<(Shape, Color)>,
 }
 
 impl Scene {
@@ -209,8 +104,7 @@ impl Scene {
 
     /// Paints `shape` on top of what is there.
     pub fn paint(&mut self, shape: Shape, color: Color) -> &mut Self {
-        let bounds = shape.bounds();
-        self.layers.push(Layer { shape, color, bounds });
+        self.layers.push((shape, color));
         self
     }
 
@@ -220,51 +114,161 @@ impl Scene {
         self.paint(shape, fill)
     }
 
+    /// The scene as an SVG document of the 100×100 canvas.
+    pub fn to_svg(&self) -> String {
+        let mut writer = Writer::default();
+        let layers: Vec<el::Group> = self
+            .layers
+            .iter()
+            .map(|(shape, color)| {
+                // The layer's opacity applies once to all of it, as one shape.
+                let opaque = Color { a: 1.0, ..*color }.hex();
+                let mut group = el::Group::new().set("opacity", color.a);
+                for element in writer.shape(shape, 0.0, &opaque) {
+                    group = group.add(element);
+                }
+                group
+            })
+            .collect();
+        let mut document = svg::Document::new()
+            .set("viewBox", (0, 0, CANVAS, CANVAS))
+            .set("width", CANVAS)
+            .set("height", CANVAS)
+            .add(writer.definitions);
+        for layer in layers {
+            document = document.add(layer);
+        }
+        document.to_string()
+    }
+
     /// Renders the scene to `size`×`size` RGBA pixels (straight alpha,
     /// transparent background).
     pub fn render(&self, size: u32) -> Vec<u8> {
+        let tree = usvg::Tree::from_str(&self.to_svg(), &svg_options()).expect("a scene is a valid SVG document");
+        let mut pixmap = tiny_skia::Pixmap::new(size, size).expect("a stamp has a size");
         let scale = size as f32 / CANVAS;
-        let mut pixels = Vec::with_capacity((size * size * 4) as usize);
-        for y in 0..size {
-            for x in 0..size {
-                let p = pt((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
-                pixels.extend_from_slice(&self.pixel(p, scale));
-            }
-        }
-        pixels
+        resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+        pixmap
+            .pixels()
+            .iter()
+            .flat_map(|pixel| {
+                let color = pixel.demultiply();
+                [color.red(), color.green(), color.blue(), color.alpha()]
+            })
+            .collect()
     }
+}
 
-    /// The colour at canvas point `p`, where one pixel is `1 / scale` wide.
-    fn pixel(&self, p: Point, scale: f32) -> [u8; 4] {
-        let pixel_width = 1.0 / scale;
-        // Accumulated colour, premultiplied by alpha.
-        let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        for layer in &self.layers {
-            let (min, max) = layer.bounds;
-            if p.x < min.x - pixel_width
-                || p.x > max.x + pixel_width
-                || p.y < min.y - pixel_width
-                || p.y > max.y + pixel_width
-            {
-                continue;
+/// `element` grown outward by `margin`: a stroke of twice the margin around
+/// its outline, round at the corners.
+fn grown<T: svg::Node>(mut element: T, color: &str, margin: f32) -> T {
+    if margin > 0.0 {
+        element.assign("stroke", color);
+        element.assign("stroke-width", 2.0 * margin);
+        element.assign("stroke-linejoin", "round");
+    }
+    element
+}
+
+/// Writes shapes as SVG elements, keeping the masks clips need.
+#[derive(Default)]
+struct Writer {
+    definitions: el::Definitions,
+    masks: usize,
+}
+
+impl Writer {
+    /// `shape` grown by `margin`, painted `color` (opaque `#rrggbb`).
+    fn shape(&mut self, shape: &Shape, margin: f32, color: &str) -> Vec<Box<dyn svg::Node>> {
+        match shape {
+            Shape::Circle { center, radius } => vec![Box::new(
+                el::Circle::new().set("cx", center.x).set("cy", center.y).set("r", radius + margin).set("fill", color),
+            )],
+            Shape::Ellipse { center, rx, ry } => {
+                let ellipse = el::Ellipse::new()
+                    .set("cx", center.x)
+                    .set("cy", center.y)
+                    .set("rx", *rx)
+                    .set("ry", *ry)
+                    .set("fill", color);
+                vec![Box::new(grown(ellipse, color, margin))]
             }
-            // The edge is blended across one pixel: fully inside half a pixel
-            // in, fully outside half a pixel out.
-            let coverage = (0.5 - layer.shape.distance(p) * scale).clamp(0.0, 1.0);
-            let alpha = layer.color.a * coverage;
-            if alpha <= 0.0 {
-                continue;
+            Shape::Capsule { from, to, radius } => vec![Box::new(
+                el::Line::new()
+                    .set("x1", from.x)
+                    .set("y1", from.y)
+                    .set("x2", to.x)
+                    .set("y2", to.y)
+                    .set("stroke", color)
+                    .set("stroke-width", 2.0 * (radius + margin))
+                    .set("stroke-linecap", "round"),
+            )],
+            Shape::Arc { center, radius, start, end, width } => {
+                let at = |degrees: f32| {
+                    let radians = degrees.to_radians();
+                    (center.x + radius * radians.cos(), center.y + radius * radians.sin())
+                };
+                let sweep = end - start;
+                let data = Data::new().move_to(at(*start)).elliptical_arc_to((
+                    *radius,
+                    *radius,
+                    0,
+                    u8::from(sweep > 180.0),
+                    1,
+                    at(*end).0,
+                    at(*end).1,
+                ));
+                vec![Box::new(
+                    el::Path::new()
+                        .set("d", data)
+                        .set("fill", "none")
+                        .set("stroke", color)
+                        .set("stroke-width", width + 2.0 * margin)
+                        .set("stroke-linecap", "round"),
+                )]
             }
-            r = layer.color.r * alpha + r * (1.0 - alpha);
-            g = layer.color.g * alpha + g * (1.0 - alpha);
-            b = layer.color.b * alpha + b * (1.0 - alpha);
-            a = alpha + a * (1.0 - alpha);
+            Shape::Polygon { points, rounding } => {
+                let points: Vec<String> = points.iter().map(|p| format!("{},{}", p.x, p.y)).collect();
+                let polygon = el::Polygon::new().set("points", points.join(" ")).set("fill", color);
+                vec![Box::new(grown(polygon, color, rounding + margin))]
+            }
+            Shape::Union(shapes) => shapes.iter().flat_map(|shape| self.shape(shape, margin, color)).collect(),
+            // Growing an intersection grows both sides of it.
+            Shape::Clip(shape, mask) => {
+                self.masks += 1;
+                let id = format!("clip-{}", self.masks);
+                let mut region = el::Mask::new()
+                    .set("id", id.clone())
+                    .set("maskUnits", "userSpaceOnUse")
+                    .set("x", -CANVAS)
+                    .set("y", -CANVAS)
+                    .set("width", 3.0 * CANVAS)
+                    .set("height", 3.0 * CANVAS);
+                for element in self.shape(mask, margin, "#ffffff") {
+                    region = region.add(element);
+                }
+                self.definitions = std::mem::take(&mut self.definitions).add(region);
+                let mut group = el::Group::new().set("mask", format!("url(#{id})"));
+                for element in self.shape(shape, margin, color) {
+                    group = group.add(element);
+                }
+                vec![Box::new(group)]
+            }
+            Shape::Grow(shape, more) => self.shape(shape, margin + more, color),
         }
-        if a <= 0.0 {
-            return [0, 0, 0, 0];
-        }
-        let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        [channel(r / a), channel(g / a), channel(b / a), channel(a)]
+    }
+}
+
+/// How a scene's SVG is read: nothing outside the document is ever loaded. A
+/// scene refers to nothing, but usvg's default reads the file an `<image>`
+/// names (relative to the working directory); here no `href` resolves.
+fn svg_options() -> usvg::Options<'static> {
+    usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..usvg::Options::default()
     }
 }
 
@@ -272,25 +276,60 @@ impl Scene {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_svg_reader_loads_no_file() {
+        // A real file next to the document: usvg's default options would load it as an image.
+        let dir = std::env::temp_dir().join(format!("tokuly-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("outside.svg");
+        std::fs::write(
+            &file,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#,
+        )
+        .unwrap();
+        let document = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image href="{}" width="100" height="100"/><image href="data:image/svg+xml;base64,PHN2Zy8+" width="1" height="1"/></svg>"#,
+            file.display()
+        );
+        fn images(group: &usvg::Group) -> usize {
+            group
+                .children()
+                .iter()
+                .map(|node| match node {
+                    usvg::Node::Image(_) => 1,
+                    usvg::Node::Group(group) => images(group),
+                    _ => 0,
+                })
+                .sum()
+        }
+        let images = |options: &usvg::Options| images(usvg::Tree::from_str(&document, options).unwrap().root());
+        assert!(images(&usvg::Options::default()) > 0, "the default reads it");
+        assert_eq!(images(&svg_options()), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn pixel(pixels: &[u8], size: u32, x: u32, y: u32) -> [u8; 4] {
         let at = ((y * size + x) * 4) as usize;
         [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
     }
 
+    fn alpha_at(scene: &Scene, x: u32, y: u32) -> u8 {
+        pixel(&scene.render(100), 100, x, y)[3]
+    }
+
+    fn one(shape: Shape) -> Scene {
+        let mut scene = Scene::new();
+        scene.paint(shape, Color::rgb(0x000000));
+        scene
+    }
+
     #[test]
-    fn distances_are_negative_inside_and_positive_outside() {
-        let circle = Shape::Circle { center: pt(50.0, 50.0), radius: 10.0 };
-        assert_eq!(circle.distance(pt(50.0, 50.0)), -10.0);
-        assert_eq!(circle.distance(pt(70.0, 50.0)), 10.0);
-
-        let capsule = Shape::Capsule { from: pt(10.0, 10.0), to: pt(30.0, 10.0), radius: 2.0 };
-        assert_eq!(capsule.distance(pt(20.0, 10.0)), -2.0);
-        assert_eq!(capsule.distance(pt(35.0, 10.0)), 3.0, "past the round end");
-
-        let ellipse = Shape::Ellipse { center: pt(50.0, 50.0), rx: 20.0, ry: 10.0 };
-        assert!(ellipse.distance(pt(50.0, 50.0)) < 0.0);
-        assert!(ellipse.distance(pt(70.0, 50.0)).abs() < 1e-4, "on the outline");
-        assert!(ellipse.distance(pt(50.0, 65.0)) > 0.0);
+    fn primitives_cover_what_they_say() {
+        let capsule = one(Shape::Capsule { from: pt(10.0, 10.0), to: pt(30.0, 10.0), radius: 2.0 });
+        assert_eq!((alpha_at(&capsule, 20, 10), alpha_at(&capsule, 34, 10)), (255, 0));
+        assert!(alpha_at(&capsule, 31, 10) > 200, "a round end past the line's end");
+        let ellipse = one(Shape::Ellipse { center: pt(50.0, 50.0), rx: 20.0, ry: 10.0 });
+        assert_eq!((alpha_at(&ellipse, 65, 50), alpha_at(&ellipse, 50, 63)), (255, 0));
     }
 
     #[test]
@@ -298,20 +337,21 @@ mod tests {
         let square = vec![pt(10.0, 10.0), pt(30.0, 10.0), pt(30.0, 30.0), pt(10.0, 30.0)];
         let reversed: Vec<Point> = square.iter().rev().copied().collect();
         for points in [square, reversed] {
-            let polygon = Shape::Polygon { points, rounding: 0.0 };
-            assert_eq!(polygon.distance(pt(20.0, 20.0)), -10.0);
-            assert_eq!(polygon.distance(pt(35.0, 20.0)), 5.0);
-            assert_eq!(polygon.distance(pt(33.0, 34.0)), 5.0, "the corner is the nearest point");
+            let polygon = one(Shape::Polygon { points: points.clone(), rounding: 0.0 });
+            assert_eq!((alpha_at(&polygon, 20, 20), alpha_at(&polygon, 33, 20)), (255, 0));
+            // Rounding grows it with round corners: the corner itself stays empty.
+            let rounded = one(Shape::Polygon { points, rounding: 3.0 });
+            assert_eq!((alpha_at(&rounded, 32, 20), alpha_at(&rounded, 32, 32)), (255, 0));
         }
     }
 
     #[test]
     fn arcs_cover_only_their_sweep() {
         // The lower half of a circle: a smile.
-        let smile = Shape::Arc { center: pt(50.0, 50.0), radius: 10.0, start: 0.0, end: 180.0, width: 2.0 };
-        assert_eq!(smile.distance(pt(50.0, 60.0)), -1.0, "bottom of the arc, on its centre line");
-        assert!(smile.distance(pt(50.0, 40.0)) > 5.0, "the top is not part of it");
-        assert!((smile.distance(pt(60.0, 48.0)) - 1.0).abs() < 1e-4, "just past the end, measured from the tip");
+        let smile = one(Shape::Arc { center: pt(50.0, 50.0), radius: 10.0, start: 0.0, end: 180.0, width: 2.0 });
+        assert_eq!(alpha_at(&smile, 50, 59), 255, "bottom of the arc");
+        assert_eq!(alpha_at(&smile, 50, 40), 0, "the top is not part of it");
+        assert_eq!(alpha_at(&smile, 50, 50), 0, "nor the middle");
     }
 
     #[test]
@@ -322,9 +362,17 @@ mod tests {
             rounding: 0.0,
         };
         let bowl = Shape::Clip(Box::new(disc.clone()), Box::new(lower_half));
-        assert!(bowl.distance(pt(50.0, 55.0)) < 0.0);
-        assert!(bowl.distance(pt(50.0, 45.0)) > 0.0);
-        assert_eq!(Shape::Grow(Box::new(disc), 3.0).distance(pt(63.0, 50.0)), 0.0);
+        let scene = one(bowl.clone());
+        assert_eq!((alpha_at(&scene, 50, 55), alpha_at(&scene, 50, 45)), (255, 0));
+        let grown = one(Shape::Grow(Box::new(disc), 3.0));
+        assert_eq!((alpha_at(&grown, 62, 50), alpha_at(&grown, 64, 50)), (255, 0));
+        // An outlined bowl: the outline grows both the disc and the half it is cut to.
+        let mut outlined = Scene::new();
+        outlined.paint_outlined(bowl, Color::rgb(0xffffff), Color::rgb(0x000000), 2.0);
+        let pixels = outlined.render(100);
+        assert_eq!(pixel(&pixels, 100, 50, 49)[..3], [0, 0, 0], "the ink shows just above the cut");
+        assert_eq!(pixel(&pixels, 100, 50, 55)[..3], [255, 255, 255], "the fill inside");
+        assert!(outlined.to_svg().contains("<mask"));
     }
 
     #[test]
@@ -348,12 +396,12 @@ mod tests {
         scene.paint(Shape::Circle { center: pt(50.0, 50.0), radius: 30.0 }, Color::rgb(0x000000));
         let size = 100;
         let pixels = scene.render(size);
-        // Along the row through the centre the circle ends at x = 80 exactly,
-        // between two pixels: one is almost full, the next almost empty.
-        let alphas: Vec<u8> = (76..84).map(|x| pixel(&pixels, size, x, 50)[3]).collect();
-        assert_eq!(&alphas[..3], &[255, 255, 255]);
-        assert_eq!(&alphas[5..], &[0, 0, 0]);
-        assert!(alphas[3] > alphas[4], "coverage falls off across the edge: {alphas:?}");
+        // Along a row just off the centre the edge passes through pixels
+        // partly: full inside, empty outside, partial between.
+        let alphas: Vec<u8> = (74..86).map(|x| pixel(&pixels, size, x, 60)[3]).collect();
+        assert_eq!(alphas[0], 255);
+        assert_eq!(*alphas.last().unwrap(), 0);
+        assert!(alphas.iter().any(|alpha| (1..255).contains(alpha)), "partly covered pixels at the edge: {alphas:?}");
     }
 
     #[test]

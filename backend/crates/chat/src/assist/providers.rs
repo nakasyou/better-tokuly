@@ -24,7 +24,7 @@ use url::Url;
 /// counts towards this limit, so it is far more than the answers need.
 pub(crate) const MAX_TOKENS: u32 = 16000;
 /// The most of an answer that is read.
-const MAX_ANSWER_BYTES: usize = 1 << 20;
+pub(crate) const MAX_ANSWER_BYTES: usize = 1 << 20;
 /// Beta that enables Anthropic's `fallbacks: "default"`.
 pub(crate) const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 

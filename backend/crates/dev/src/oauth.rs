@@ -9,10 +9,10 @@
 //!   hashes ([`ClientSecrets`]); `x:write` lets it ask for `x:read` too.
 //! - **The person's side**: the consent screen and the device page (over
 //!   RPC, `consent_svc.rs`) validate through the library and record what was
-//!   granted in `dev_authorizations`, with a notice the first time. The
-//!   session that approved is kept beside the code or the device code
-//!   (`dev_oauth_approvals`): the code is worth nothing once that session is
-//!   revoked.
+//!   granted as the library's consent (`dev_oauth_consents`), with a notice
+//!   the first time. The session that approved is kept beside the code or
+//!   the device code (`dev_oauth_approvals`): the code is worth nothing once
+//!   that session is revoked.
 //! - **Withdrawal and the API token verifier**: withdrawing an application,
 //!   deleting it or an account, and `tokuly sessions revoke-all` go through
 //!   the store's revocations, and every access token they remove has its
@@ -28,13 +28,13 @@ use oauth_as::{
     AuthorizationRequest as LibraryRequest, Client, ClientAuth, ClientId, DeviceGrant, DeviceGrantState, GrantType,
     SecretHash, SecretVerifier,
     authorization::{AuthorizationError, AuthorizationErrorRedirect, ValidatedAuthorizationRequest},
+    consent::ConsentRecord,
     device::normalize_user_code,
     http::{AuthorizationService, ServiceBuilder},
     scope::ScopeSet,
     server::{AuthorizationServer, ServerConfig, UserApproval},
     store::{RevocationWindow, Storage, StorageError},
 };
-use sqlx::PgConnection;
 use tokuly_core::{
     api_tokens::Scopes,
     events,
@@ -70,6 +70,11 @@ pub(crate) struct OAuth {
 impl OAuth {
     pub(crate) fn new(dev: Weak<DevInner>, core: &Core, cfg: &DevConfig) -> anyhow::Result<Self> {
         let store = OAuthStore::new(core.db.clone(), core.keys.clone());
+        // Both servers are built here and only here. Every hook, verifier or
+        // setting either of them gets (an event sink, a rate limiter, a grant
+        // of a feature) is added to this builder, so that the two cannot
+        // diverge: the token endpoint and the consent screen must be the
+        // same server but for the one endpoint below.
         let server_over = |config: ServerConfig| {
             AuthorizationServer::new(config, TokulyStore { store: store.clone(), dev: dev.clone() })
                 .with_secret_verifier(Box::new(ClientSecrets(core.keys.clone())))
@@ -112,6 +117,10 @@ fn server_config(core: &Core, cfg: &DevConfig) -> ServerConfig {
     config.poll_interval = Duration::from_secs(cfg.device_poll_seconds);
     config.access_token_ttl = Duration::from_secs(cfg.access_token_seconds.max(1) as u64);
     config.refresh_token_ttl = Some(Duration::from_secs(cfg.refresh_token_days.max(1) as u64 * 86_400));
+    // No grace for a refresh token presented twice (RFC 9700 section 4.14.2):
+    // of parallel refreshes one wins, and a used token sent again revokes
+    // the family. Applications refresh one at a time (the developer docs say so).
+    config.refresh_retry_window = Duration::ZERO;
     config
 }
 
@@ -161,6 +170,12 @@ impl Storage for TokulyStore {
         Ok(removed.records)
     }
 
+    async fn revoke_consent(&self, consent_id: &str, window: RevocationWindow) -> Result<u64, StorageError> {
+        let removed = self.store.withdraw(consent_id, window).await?;
+        self.forget(&removed).await?;
+        Ok(removed.records)
+    }
+
     oauth_as::delegate_storage! {
         to store;
         put_client, compare_and_swap_client,
@@ -169,6 +184,7 @@ impl Storage for TokulyStore {
         put_authorization_code, compare_and_swap_authorization_code, take_authorization_code,
         put_token, get_token,
         put_refresh_token, get_refresh_token, take_refresh_token, rotate_refresh_token,
+        put_consent, compare_and_swap_consent, get_consent, find_consent, consents_for_subject,
         sweep_expired,
     }
 }
@@ -231,6 +247,11 @@ fn redirect_uri_variants(uri: &str) -> Vec<String> {
 fn scope_set(scopes: &[String]) -> ScopeSet {
     ScopeSet::from_tokens(scopes.iter().filter(|scope| ScopeSet::parse(scope).is_ok()))
         .unwrap_or_else(|_| ScopeSet::empty())
+}
+
+/// A store failure as ours.
+fn storage(error: StorageError) -> AppError {
+    AppError::internal(anyhow::anyhow!(error))
 }
 
 /// The library's scopes as ours.
@@ -346,42 +367,53 @@ impl Dev {
         redirect_uri: Option<&str>,
     ) -> AppResult<Consent> {
         let owner = tokuly_identity::summary(&self.core, app.owner_id).await?;
-        let granted: Option<Vec<String>> =
-            sqlx::query_scalar("SELECT scopes FROM dev_authorizations WHERE app_id = $1 AND user_id = $2")
-                .bind(app.id)
-                .bind(user_id)
-                .fetch_optional(&self.core.db)
-                .await?;
+        let granted = self.remembered_consent(app.id, user_id).await?;
         let redirect_host = redirect_uri
             .and_then(|uri| url::Url::parse(uri).ok())
             .map(|url| url.host_str().map(str::to_owned).unwrap_or_else(|| url.scheme().to_owned()));
         Ok(Consent {
             app: app.to_public(owner).into(),
             scopes: scopes::describe(scopes.as_slice()),
-            already_granted: granted.is_some_and(|granted| Scopes::new(granted).covers(scopes)),
+            already_granted: granted.is_some_and(|granted| scopes_of(&granted.scope).covers(scopes)),
             redirect_host: redirect_host.unwrap_or_default(),
             ..Default::default()
         })
     }
 
-    /// Records that `user_id` lets `app` act with `scopes` (added to what
-    /// they agreed to before). Tells the user when the application is new
-    /// to them.
-    async fn grant(&self, tx: &mut PgConnection, app: &AppRow, user_id: Uuid, scopes: &Scopes) -> AppResult<Uuid> {
-        let (authorization_id, first): (Uuid, bool) = sqlx::query_as(
-            "INSERT INTO dev_authorizations (app_id, user_id, scopes) VALUES ($1, $2, $3)
-             ON CONFLICT (app_id, user_id) DO UPDATE
-                SET scopes = (SELECT array_agg(DISTINCT s ORDER BY s) FROM unnest(dev_authorizations.scopes || EXCLUDED.scopes) AS s), updated_at = now()
-             RETURNING id, (xmax = 0)",
-        )
-        .bind(app.id)
-        .bind(user_id)
-        .bind(scopes.as_slice())
-        .fetch_one(&mut *tx)
-        .await?;
+    /// What `user_id` has let `app` do so far, if anything.
+    async fn remembered_consent(&self, app_id: Uuid, user_id: Uuid) -> AppResult<Option<Arc<ConsentRecord>>> {
+        let client_id = ClientId::new(app_id.to_string());
+        self.oauth().server.remembered_consent(&client_id, &user_id.to_string()).await.map_err(storage)
+    }
+
+    /// Records that `user_id` lets `app` act with `scopes`: the library's
+    /// consent, widened when there is one. Tells the user when the
+    /// application is new to them (once, however many approvals race).
+    async fn grant(&self, app: &AppRow, user_id: Uuid, scopes: &Scopes) -> AppResult<()> {
+        let consent = self
+            .oauth()
+            .server
+            .record_consent(
+                &ClientId::new(app.id.to_string()),
+                &user_id.to_string(),
+                &scope_set(scopes.as_slice()),
+                &[],
+                None,
+            )
+            .await
+            .map_err(storage)?;
+        let mut tx = self.core.db.begin().await?;
         let event =
             AuthorizationEvent { app_id: app.id, user_id, scopes: scopes.as_slice().to_vec(), reason: String::new() };
         events::emit(&mut *tx, "dev.authorization.granted", Some(user_id), &event).await?;
+        let first = sqlx::query(
+            "UPDATE dev_oauth_consents SET noticed_at = now() WHERE consent_id = $1 AND noticed_at IS NULL",
+        )
+        .bind(consent.consent_id.as_ref())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
         if first {
             let notice = NotificationRequest::new(
                 user_id,
@@ -399,7 +431,8 @@ impl Dev {
             .data(serde_json::json!({ "app_id": app.id, "scopes": scopes.as_slice() }));
             outbound::notify(&mut *tx, &notice).await?;
         }
-        Ok(authorization_id)
+        tx.commit().await?;
+        Ok(())
     }
 
     /// The user approved: records the grant and returns the redirect that
@@ -414,9 +447,7 @@ impl Dev {
             Ok(validated) => validated,
             Err(error) => bail!(invalid, "AUTHORIZATION_REQUEST_INVALID", "{}", error.error.error.as_str()),
         };
-        let mut tx = self.core.db.begin().await?;
-        self.grant(&mut tx, &checked.app, user_id, &scopes_of(&validated.scope)).await?;
-        tx.commit().await?;
+        self.grant(&checked.app, user_id, &scopes_of(&validated.scope)).await?;
         let mut response = self
             .oauth()
             .server
@@ -518,10 +549,7 @@ impl Dev {
         // Before the answer, so that no poll can collect tokens the approving session does not stand behind.
         self.record_approval(&grant.device_code, session_id, Duration::from_secs(self.cfg.device_code_seconds)).await?;
         self.oauth().server.approve_device(user_code, user_id.to_string()).await.map_err(spent)?;
-        let mut tx = self.core.db.begin().await?;
-        self.grant(&mut tx, &app, user_id, &scopes_of(&grant.scope)).await?;
-        tx.commit().await?;
-        Ok(())
+        self.grant(&app, user_id, &scopes_of(&grant.scope)).await
     }
 
     // ───────────────────────────── withdrawal ─────────────────────────────
@@ -540,21 +568,16 @@ impl Dev {
         reason: &str,
         actor: Option<Uuid>,
     ) -> AppResult<bool> {
-        let removed = self
-            .oauth()
-            .store
-            .revoke_grant(&app_id.to_string(), &user_id.to_string(), self.revocation_window())
-            .await
-            .map_err(|e| AppError::internal(anyhow::anyhow!(e)))?;
+        let Some(consent) = self.remembered_consent(app_id, user_id).await? else { return Ok(false) };
+        let removed =
+            self.oauth().store.withdraw(&consent.consent_id, self.revocation_window()).await.map_err(storage)?;
         self.forget_removed(&removed).await?;
+        // Of two withdrawals at once, the one that removed the record tells.
+        if !removed.existed {
+            return Ok(false);
+        }
+        let scopes = scopes_of(&consent.scope).as_slice().to_vec();
         let mut tx = self.core.db.begin().await?;
-        let scopes: Option<Vec<String>> =
-            sqlx::query_scalar("DELETE FROM dev_authorizations WHERE app_id = $1 AND user_id = $2 RETURNING scopes")
-                .bind(app_id)
-                .bind(user_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some(scopes) = scopes else { return Ok(false) };
         events::emit(
             &mut *tx,
             "dev.authorization.revoked",

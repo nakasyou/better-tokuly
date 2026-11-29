@@ -262,7 +262,7 @@ impl Dev {
         let ids = (Uuid::parse_str(record.client_id.as_str()), record.subject.as_deref().map(Uuid::parse_str));
         let (Ok(app_id), Some(Ok(user_id))) = ids else { return Ok(Judged::current(Verdict::Invalid)) };
         let row: Option<AccessLookup> = sqlx::query_as(
-            "SELECT a.id AS authorization_id, p.status = 'active' AS app_active, p.rate_tier,
+            "SELECT a.listed_id AS authorization_id, p.status = 'active' AS app_active, p.rate_tier,
                     (u.banned_at IS NOT NULL OR u.deleted_at IS NOT NULL) AS account_gone,
                     u.birthdate AS account_birthdate, u.time_zone AS account_time_zone,
                     (w.banned_at IS NOT NULL OR w.deleted_at IS NOT NULL) AS owner_gone,
@@ -270,7 +270,7 @@ impl Dev {
              FROM dev_apps p
              JOIN users u ON u.id = $2
              JOIN users w ON w.id = p.owner_id
-             LEFT JOIN dev_authorizations a ON a.app_id = p.id AND a.user_id = u.id
+             LEFT JOIN dev_oauth_consents a ON a.client_id = p.id::text AND a.subject = u.id::text
              WHERE p.id = $1",
         )
         .bind(app_id)
@@ -392,7 +392,7 @@ impl Dev {
         }
         match token.kind {
             ApiTokenKind::OAuth => {
-                sqlx::query("UPDATE dev_authorizations SET last_used_at = now() WHERE id = $1")
+                sqlx::query("UPDATE dev_oauth_consents SET last_used_at = now() WHERE listed_id = $1")
                     .bind(token.id)
                     .execute(&self.core.db)
                     .await?

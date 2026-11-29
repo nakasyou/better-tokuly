@@ -22,15 +22,28 @@ struct Stub {
     prompts: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
+/// The text of a Messages API content: a string, or text blocks.
+fn text_of(content: &serde_json::Value) -> String {
+    match content {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(blocks) => blocks.iter().filter_map(|block| block["text"].as_str()).collect(),
+        _ => String::new(),
+    }
+}
+
 impl Stub {
     fn count(&self) -> usize {
         self.prompts.lock().unwrap().len()
     }
 
-    /// The user turn of the last request: the conversation and the question.
+    /// The first user turn of the last request: the conversation and the question.
     fn last_prompt(&self) -> String {
-        let body = self.prompts.lock().unwrap().last().cloned().expect("the stub received a request");
-        body["messages"][0]["content"].as_str().unwrap_or_default().to_owned()
+        text_of(&self.last_body()["messages"][0]["content"])
+    }
+
+    /// The system prompt of the last request.
+    fn last_system(&self) -> String {
+        text_of(&self.last_body()["system"])
     }
 
     fn last_body(&self) -> serde_json::Value {
@@ -38,22 +51,66 @@ impl Stub {
     }
 }
 
-/// Answers like the Messages API would, steered by marker words in the question.
-async fn messages(State(stub): State<Stub>, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
-    stub.prompts.lock().unwrap().push(body.clone());
-    let prompt = body["messages"][0]["content"].as_str().unwrap_or_default().to_owned();
-    let question = prompt.split("<question>").nth(1).unwrap_or_default();
-    if question.contains("REFUSE") {
-        return Json(
-            serde_json::json!({ "type": "message", "role": "assistant", "content": [], "stop_reason": "refusal" }),
-        );
-    }
-    let answer = serde_json::json!({ "reply": ANSWER });
+fn answer(content: serde_json::Value, stop_reason: &str) -> Json<serde_json::Value> {
     Json(serde_json::json!({
+        "id": "msg_stub",
         "type": "message",
         "role": "assistant",
-        "content": [{ "type": "text", "text": answer.to_string() }],
-        "stop_reason": "end_turn",
+        "model": "stub",
+        "content": content,
+        "stop_reason": stop_reason,
+        "usage": { "input_tokens": 1, "output_tokens": 1 },
+    }))
+}
+
+/// Answers like the Messages API would, steered by marker words in the
+/// question. A question with PLANS asks for the `my_plans` tool when it is
+/// offered, and answers with what the tool returned.
+async fn messages(State(stub): State<Stub>, Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    stub.prompts.lock().unwrap().push(body.clone());
+    let prompt = text_of(&body["messages"][0]["content"]);
+    let question = prompt.split("<question>").nth(1).unwrap_or_default();
+    if question.contains("REFUSE") {
+        return answer(serde_json::json!([]), "refusal");
+    }
+    let turns = body["messages"].as_array().cloned().unwrap_or_default();
+    let tool_result = turns
+        .iter()
+        .flat_map(|turn| turn["content"].as_array().cloned().unwrap_or_default())
+        .find(|block| block["type"] == "tool_result");
+    if let Some(result) = tool_result {
+        return answer(
+            serde_json::json!([{ "type": "text", "text": format!("予定だよ: {}", text_of(&result["content"])) }]),
+            "end_turn",
+        );
+    }
+    let offered = body["tools"].as_array().is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "my_plans"));
+    if question.contains("PLANS") && offered {
+        return answer(
+            serde_json::json!([{ "type": "tool_use", "id": "toolu_1", "name": "my_plans", "input": {} }]),
+            "tool_use",
+        );
+    }
+    answer(serde_json::json!([{ "type": "text", "text": ANSWER }]), "end_turn")
+}
+
+/// OpenAI's Chat Completions API declining whatever it is asked: no content, a
+/// `refusal` text.
+async fn declining_completions(
+    State(stub): State<Stub>,
+    Json(body): Json<serde_json::Value>,
+) -> Json<serde_json::Value> {
+    stub.prompts.lock().unwrap().push(body);
+    Json(serde_json::json!({
+        "id": "chatcmpl-stub",
+        "object": "chat.completion",
+        "model": "gpt-stub",
+        "choices": [{
+            "index": 0,
+            "message": { "role": "assistant", "content": null, "refusal": "I can't help with that request." },
+            "finish_reason": "stop",
+        }],
+        "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 },
     }))
 }
 
@@ -61,7 +118,10 @@ async fn start_with_stub(change: impl FnOnce(&mut ChatConfig)) -> (Ctx, Stub) {
     let stub = Stub::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
     let address = listener.local_addr().unwrap();
-    let router = Router::new().route("/v1/messages", post(messages)).with_state(stub.clone());
+    let router = Router::new()
+        .route("/v1/messages", post(messages))
+        .route("/v1/chat/completions", post(declining_completions))
+        .with_state(stub.clone());
     tokio::spawn(async move { axum::serve(listener, router).await.expect("stub server") });
     let mut cfg = ChatConfig {
         anthropic_api_key: "sk-ant-test-key".into(),
@@ -195,7 +255,7 @@ async fn the_bot_answers_in_its_direct_conversation() {
     for secret in [taro.id.to_string(), taro.handle.clone(), "taro".to_owned()] {
         assert!(!body.contains(&secret), "{secret} was sent to the AI service");
     }
-    assert!(stub.last_body()["system"].as_str().unwrap().contains("Tokuly Bot"));
+    assert!(stub.last_system().contains("Tokuly Bot"));
 
     // A job delivered again answers nothing twice, nor do the bot's own messages get an answer.
     ctx.chat.answer_as_bot(question.id.parse().unwrap()).await.unwrap();
@@ -447,4 +507,154 @@ async fn a_block_silences_the_bot() {
     );
     let group = ctx.group(&hanako, "クラス", &[&friend]).await;
     assert_eq!(add_members(&ctx, &hanako, &group.id, &[bot]).await.unwrap_err(), "BOT_BLOCKED");
+}
+
+/// The plans domain, as the bridge gives it: the same plans for whoever asks.
+struct FakePlans(Vec<tokuly_chat::BotPlan>);
+
+#[async_trait::async_trait]
+impl tokuly_chat::PersonalPlans for FakePlans {
+    async fn plans_for_assistant(&self, _user_id: Uuid) -> tokuly_core::prelude::AppResult<Vec<tokuly_chat::BotPlan>> {
+        Ok(self.0.clone())
+    }
+}
+
+/// A plan organized by `organizers` (its host and co-hosts); `hosting`: the asker is one of them.
+fn plan(title: &str, place: &str, organizers: &[&TestUser], hosting: bool) -> tokuly_chat::BotPlan {
+    tokuly_chat::BotPlan {
+        title: title.into(),
+        emoji: "🎤".into(),
+        when: "2026-12-01 10:00 (Asia/Tokyo)".into(),
+        place: place.into(),
+        address: String::new(),
+        my_answer: if hosting { "going" } else { "maybe" },
+        hosting,
+        organizer_ids: organizers.iter().map(|user| user.id).collect(),
+        details_withheld: false,
+    }
+}
+
+async fn allow_message_use(ctx: &Ctx, user: &TestUser, allow: bool) {
+    let _: SetAiMessageConsentResponse = ctx
+        .call("Assist", "SetAiMessageConsent", user, &SetAiMessageConsentRequest { allow, ..Default::default() })
+        .await
+        .unwrap();
+}
+
+async fn set_tool(ctx: &Ctx, user: &TestUser, tool: BotTool, allowed: bool) -> AssistSettings {
+    let response: SetBotToolAllowedResponse = ctx
+        .call(
+            "Assist",
+            "SetBotToolAllowed",
+            user,
+            &SetBotToolAllowedRequest { tool: tool.into(), allowed, ..Default::default() },
+        )
+        .await
+        .unwrap();
+    response.settings.into_option().unwrap()
+}
+
+/// Whether the last request offered the model a tool.
+fn offered_tools(stub: &Stub) -> bool {
+    stub.last_body()["tools"].as_array().is_some_and(|tools| !tools.is_empty())
+}
+
+#[tokio::test]
+async fn the_bot_looks_at_the_askers_plans_once_allowed_and_only_in_its_direct_conversation() {
+    let (ctx, stub) = start_with_stub(|_| {}).await;
+    let taro = ctx.app.user("taro").await;
+    // A plan of a host who lets AI services read their words, one of a host who does not, and the asker's own.
+    let (hana, ken) = (ctx.app.user("hana").await, ctx.app.user("ken").await);
+    allow_message_use(&ctx, &hana, true).await;
+    allow_message_use(&ctx, &ken, false).await;
+    ctx.chat.set_personal_plans(Arc::new(FakePlans(vec![
+        plan("カラオケ", "渋谷駅 ハチ公前", &[&hana], false),
+        plan("ひみつの会", "ken の家", &[&ken], false),
+        plan("自分の勉強会", "図書館", &[&taro], true),
+        // A co-host who does not consent keeps the title and the place back, whoever else organizes it.
+        plan("合同練習", "第二体育館", &[&hana, &ken], false),
+        plan("みんなの打ち上げ", "駅前の焼肉屋", &[&taro, &ken], true),
+    ])));
+    let bot = bot_id(&ctx, &taro).await;
+    let direct = open_bot(&ctx, &taro).await;
+    assert!(settings_of(&ctx, &taro).await.bot_tools_allowed.is_empty(), "nothing until the person allows it");
+
+    // Not allowed: the model is offered no tool, and is not told it could look.
+    ask(&ctx, &taro, &direct.id, "PLANS 明日の集合どこだっけ？").await;
+    assert_eq!(stub.count(), 1);
+    assert!(!offered_tools(&stub));
+    assert!(!stub.last_system().contains("my_plans"));
+
+    // Allowed: the model asks for the plans, gets them, and answers from them.
+    let settings = set_tool(&ctx, &taro, BotTool::BOT_TOOL_PLANS, true).await;
+    assert_eq!(
+        settings.bot_tools_allowed.iter().map(|tool| tool.as_known()).collect::<Vec<_>>(),
+        [Some(BotTool::BOT_TOOL_PLANS)]
+    );
+    ask(&ctx, &taro, &direct.id, "PLANS 明日の集合どこだっけ？").await;
+    assert_eq!(stub.count(), 3, "the question, then the answer with the tool's result");
+    assert!(offered_tools(&stub));
+    assert!(stub.last_system().contains("my_plans"));
+    let replies = answers(&ctx, &taro, &direct.id, bot).await;
+    let last = replies.last().expect("an answer");
+    assert!(last.text.contains("渋谷駅 ハチ公前"), "{}", last.text);
+    let sent = stub.last_body().to_string();
+    assert!(!sent.contains(&taro.handle) && !sent.contains(&taro.id.to_string()), "no names or IDs with the plans");
+    for id in [hana.id, ken.id] {
+        assert!(!sent.contains(&id.to_string()), "no host IDs");
+    }
+    // The host's words only with the host's consent; the asker's own plan in full.
+    assert!(sent.contains("カラオケ") && sent.contains("渋谷駅 ハチ公前"));
+    assert!(!sent.contains("ひみつの会") && !sent.contains("ken の家"), "{sent}");
+    for words in ["合同練習", "第二体育館", "みんなの打ち上げ", "駅前の焼肉屋"] {
+        assert!(!sent.contains(words), "a co-host's consent is needed too: {words}");
+    }
+    assert!(sent.contains("details_withheld") && sent.contains("maybe"), "the time and the asker's answer stay");
+    assert!(sent.contains("自分の勉強会") && sent.contains("図書館"));
+
+    // In a group the answer would show everyone the asker's plans: no tool there.
+    let (group, owner, _members) = ctx.group_of("遊びの相談", 2).await;
+    set_tool(&ctx, &owner, BotTool::BOT_TOOL_PLANS, true).await;
+    add_members(&ctx, &owner, &group.id, &[bot]).await.unwrap();
+    let before = stub.count();
+    ask(&ctx, &owner, &group.id, "@tokuly_bot PLANS 集合どこ？").await;
+    assert_eq!(stub.count(), before + 1);
+    assert!(!offered_tools(&stub));
+
+    // Turned off again, and a tool the server does not know.
+    assert!(set_tool(&ctx, &taro, BotTool::BOT_TOOL_PLANS, false).await.bot_tools_allowed.is_empty());
+    assert_eq!(
+        ctx.reason(
+            "Assist",
+            "SetBotToolAllowed",
+            &taro,
+            &SetBotToolAllowedRequest {
+                tool: BotTool::BOT_TOOL_UNSPECIFIED.into(),
+                allowed: true,
+                ..Default::default()
+            },
+        )
+        .await,
+        "BOT_TOOL_INVALID"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_in_a_chat_completion_is_never_posted_as_the_bots_answer() {
+    // OpenAI instead of Anthropic: its refusal is a text beside an empty content.
+    let (ctx, stub) = start_with_stub(|cfg| {
+        cfg.openai_base_url = format!("{}/v1", cfg.anthropic_base_url.trim_end_matches('/'));
+        cfg.openai_api_key = "sk-test-key".into();
+        cfg.anthropic_api_key = String::new();
+    })
+    .await;
+    let taro = ctx.app.user("taro").await;
+    let bot = bot_id(&ctx, &taro).await;
+    let direct = open_bot(&ctx, &taro).await;
+    ask(&ctx, &taro, &direct.id, "教えて").await;
+    assert_eq!(stub.count(), 1);
+    let replies = answers(&ctx, &taro, &direct.id, bot).await;
+    let answer = &replies.last().expect("an answer").text;
+    assert!(!answer.contains("I can't help with that request."), "{answer}");
+    assert!(answer.contains("お答えできない"), "the fixed refusal: {answer}");
 }

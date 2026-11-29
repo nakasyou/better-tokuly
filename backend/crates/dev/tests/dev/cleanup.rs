@@ -39,7 +39,7 @@ async fn a_deleted_account_leaves_nothing_behind() {
     let left: Vec<i64> = sqlx::query_scalar(
         "SELECT count(*) FROM dev_tokens WHERE user_id = $1 OR created_by = $1
          UNION ALL SELECT count(*) FROM dev_apps WHERE owner_id = $1
-         UNION ALL SELECT count(*) FROM dev_authorizations WHERE user_id = $1 OR app_id = $2
+         UNION ALL SELECT count(*) FROM dev_oauth_consents WHERE subject = $1::uuid::text OR client_id = $2::uuid::text
          UNION ALL SELECT count(*) FROM dev_webhooks WHERE account_id = $1
          UNION ALL SELECT count(*) FROM dev_bots WHERE owner_id = $1 AND deleted_at IS NULL",
     )

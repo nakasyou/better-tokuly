@@ -164,10 +164,11 @@ impl AuthorizationService for Dev {
             let page = Page::from_view(request.page.as_option(), MAX_PAGE_SIZE);
             let after: Option<Uuid> = page.decode()?;
             let mut rows: Vec<(Uuid, Uuid, Vec<String>, Time, Option<Time>)> = sqlx::query_as(
-                "SELECT id, app_id, scopes, created_at, last_used_at FROM dev_authorizations
-                 WHERE user_id = $1 AND ($2::uuid IS NULL OR id < $2) ORDER BY id DESC LIMIT $3",
+                "SELECT listed_id, client_id::uuid, string_to_array(record->>'scope', ' '),
+                        to_timestamp(granted_at_ns / 1e9), last_used_at FROM dev_oauth_consents
+                 WHERE subject = $1::text AND ($2::uuid IS NULL OR listed_id < $2) ORDER BY listed_id DESC LIMIT $3",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(after)
             .bind(page.fetch())
             .fetch_all(&self.core.db)

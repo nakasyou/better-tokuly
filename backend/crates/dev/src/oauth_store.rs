@@ -33,6 +33,7 @@ use std::{
 use oauth_as::{
     Client, ClientId, DeviceGrant, DeviceGrantState,
     authorization::{AuthorizationCodeRecord, AuthorizationCodeState},
+    consent::ConsentRecord,
     device::normalize_user_code,
     store::{RevocationWindow, Storage, StorageError, WriteOutcome},
     token::{IssuedToken, RefreshTokenRecord},
@@ -326,6 +327,12 @@ impl OAuthStore {
         for table in [ACCESS_TOKENS.0, REFRESH_TOKENS.0, CODES.0, DEVICE_GRANTS.0] {
             removed.add(remove_where(&mut tx, table, "client_id = $1", client_id, None).await?);
         }
+        // Its consents too: a client provisioned again under the same ID asks again.
+        sqlx::query("DELETE FROM dev_oauth_consents WHERE client_id = $1")
+            .bind(client_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
         removed.existed = sqlx::query("DELETE FROM dev_oauth_clients WHERE client_id = $1")
             .bind(client_id)
             .execute(&mut *tx)
@@ -337,21 +344,31 @@ impl OAuthStore {
         Ok(removed)
     }
 
-    /// Withdraws everything one client holds for one person: the
+    /// [`Storage::revoke_consent`]: the consent record goes, with the
     /// consent-scope barrier, so that a grant made before `window.recorded_at`
-    /// mints nothing more, and every token, code and approved device grant.
-    pub async fn revoke_grant(
-        &self,
-        client_id: &str,
-        subject: &str,
-        window: RevocationWindow,
-    ) -> Result<Removed, StorageError> {
-        reject_empty("client_id", client_id)?;
-        reject_empty("subject", subject)?;
+    /// mints nothing more, and every token, code and approved device grant of
+    /// its application for its person. `existed`: whether there was a record
+    /// (a second withdrawal finds none and records nothing).
+    pub async fn withdraw(&self, consent_id: &str, window: RevocationWindow) -> Result<Removed, StorageError> {
         let mut tx = self.begin().await?;
-        lock_exclusive(&mut tx, &scope_key("consent", client_id, subject)).await?;
-        record_barrier(&mut tx, "consent", client_id, "", subject, window).await?;
-        let mut removed = Removed::default();
+        let pair: Option<(String, String)> =
+            sqlx::query_as("SELECT client_id, subject FROM dev_oauth_consents WHERE consent_id = $1 FOR UPDATE")
+                .bind(consent_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db)?;
+        let Some((client_id, subject)) = pair else { return Ok(Removed::default()) };
+        // Refused before anything goes: the barrier names the pair.
+        reject_empty("client_id", &client_id)?;
+        reject_empty("subject", &subject)?;
+        lock_exclusive(&mut tx, &scope_key("consent", &client_id, &subject)).await?;
+        record_barrier(&mut tx, "consent", &client_id, "", &subject, window).await?;
+        sqlx::query("DELETE FROM dev_oauth_consents WHERE consent_id = $1")
+            .bind(consent_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        let mut removed = Removed { existed: true, ..Removed::default() };
         for (table, column) in [
             (ACCESS_TOKENS.0, "subject"),
             (REFRESH_TOKENS.0, "subject"),
@@ -359,10 +376,53 @@ impl OAuthStore {
             (DEVICE_GRANTS.0, "approved_subject"),
         ] {
             let condition = format!("client_id = $1 AND {column} = $2");
-            removed.add(remove_where(&mut tx, table, &condition, client_id, Some(subject)).await?);
+            removed.add(remove_where(&mut tx, table, &condition, &client_id, Some(&subject)).await?);
         }
         tx.commit().await.map_err(db)?;
         Ok(removed)
+    }
+
+    /// Writes a consent record under its ID, keeping Tokuly's columns of a
+    /// record that is widened.
+    async fn write_consent(&self, tx: &mut PgConnection, record: &ConsentRecord) -> Result<(), StorageError> {
+        let json = serde_json::to_value(record).map_err(|_| StorageError::new("consent: cannot encode"))?;
+        sqlx::query(
+            "INSERT INTO dev_oauth_consents (consent_id, client_id, subject, granted_at_ns, record) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (consent_id) DO UPDATE SET
+                 client_id = EXCLUDED.client_id, subject = EXCLUDED.subject,
+                 granted_at_ns = EXCLUDED.granted_at_ns, record = EXCLUDED.record",
+        )
+        .bind(record.consent_id.as_ref())
+        .bind(record.client_id.as_str())
+        .bind(record.subject.as_ref())
+        .bind(nanos(record.granted_at))
+        .bind(json)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    /// The live consent of a pair: the latest granted.
+    async fn live_consent(
+        &self,
+        tx: &mut PgConnection,
+        client_id: &str,
+        subject: &str,
+        lock: bool,
+    ) -> Result<Option<ConsentRecord>, StorageError> {
+        let statement = format!(
+            "SELECT record FROM dev_oauth_consents WHERE client_id = $1 AND subject = $2
+             ORDER BY granted_at_ns DESC, consent_id DESC LIMIT 1{}",
+            if lock { " FOR UPDATE" } else { "" }
+        );
+        let record: Option<serde_json::Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
+            .bind(client_id)
+            .bind(subject)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
+        record.map(decode_consent).transpose()
     }
 
     /// Erases what is held for a deleted account. No barrier: whatever a
@@ -380,6 +440,11 @@ impl OAuthStore {
         ] {
             removed.add(remove_where(&mut tx, table, &format!("{column} = $1"), subject, None).await?);
         }
+        sqlx::query("DELETE FROM dev_oauth_consents WHERE subject = $1")
+            .bind(subject)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
         tx.commit().await.map_err(db)?;
         Ok(removed)
     }
@@ -766,6 +831,63 @@ impl Storage for OAuthStore {
         Ok(self.revoke_family(family_id, window).await?.records)
     }
 
+    async fn put_consent(&self, record: ConsentRecord) -> Result<(), StorageError> {
+        let mut tx = self.begin().await?;
+        self.write_consent(&mut tx, &record).await?;
+        tx.commit().await.map_err(db)
+    }
+
+    async fn compare_and_swap_consent(
+        &self,
+        expected: Option<&ConsentRecord>,
+        updated: ConsentRecord,
+    ) -> Result<bool, StorageError> {
+        let mut tx = self.begin().await?;
+        // One writer per pair at a time: the comparison is against the pair's
+        // live record, which a creation (no row yet to lock) also changes.
+        lock_exclusive(&mut tx, &scope_key("consent-write", updated.client_id.as_str(), &updated.subject)).await?;
+        let live = self.live_consent(&mut tx, updated.client_id.as_str(), &updated.subject, true).await?;
+        if live.as_ref() != expected {
+            return Ok(false);
+        }
+        self.write_consent(&mut tx, &updated).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(true)
+    }
+
+    async fn get_consent(&self, consent_id: &str) -> Result<Option<Arc<ConsentRecord>>, StorageError> {
+        let record: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT record FROM dev_oauth_consents WHERE consent_id = $1")
+                .bind(consent_id)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(db)?;
+        Ok(record.map(decode_consent).transpose()?.map(Arc::new))
+    }
+
+    async fn find_consent(
+        &self,
+        client_id: &ClientId,
+        subject: &str,
+    ) -> Result<Option<Arc<ConsentRecord>>, StorageError> {
+        let mut connection = self.db.acquire().await.map_err(db)?;
+        Ok(self.live_consent(&mut connection, client_id.as_str(), subject, false).await?.map(Arc::new))
+    }
+
+    async fn consents_for_subject(&self, subject: &str) -> Result<Vec<Arc<ConsentRecord>>, StorageError> {
+        let records: Vec<serde_json::Value> =
+            sqlx::query_scalar("SELECT record FROM dev_oauth_consents WHERE subject = $1 ORDER BY listed_id")
+                .bind(subject)
+                .fetch_all(&self.db)
+                .await
+                .map_err(db)?;
+        records.into_iter().map(|record| decode_consent(record).map(Arc::new)).collect()
+    }
+
+    async fn revoke_consent(&self, consent_id: &str, window: RevocationWindow) -> Result<u64, StorageError> {
+        Ok(self.withdraw(consent_id, window).await?.records)
+    }
+
     async fn sweep_expired(&self, now: SystemTime) -> Result<u64, StorageError> {
         let mut removed = 0;
         for table in [DEVICE_GRANTS.0, CODES.0, ACCESS_TOKENS.0, REFRESH_TOKENS.0, "dev_oauth_revocation_barriers"] {
@@ -790,6 +912,10 @@ impl Storage for OAuthStore {
         }
         Ok(removed)
     }
+}
+
+fn decode_consent(record: serde_json::Value) -> Result<ConsentRecord, StorageError> {
+    serde_json::from_value(record).map_err(|_| StorageError::new("consent: cannot decode"))
 }
 
 fn encode_client(client: &Client) -> Result<serde_json::Value, StorageError> {
