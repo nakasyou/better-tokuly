@@ -53,7 +53,9 @@ function requireLoopback(name, value) {
     typeof value !== "string" ||
     !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(value)
   ) {
-    throw new Error(`${name} must use an HTTP loopback URL; refusing to run a mutating MiniApp flow.`);
+    throw new Error(
+      `${name} must use an HTTP loopback URL; refusing to run a mutating MiniApp flow.`,
+    );
   }
 }
 function admin() {
