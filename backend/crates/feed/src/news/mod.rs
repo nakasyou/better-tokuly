@@ -11,6 +11,7 @@
 //!
 //! readers: svc.rs ── clicks / feedback ──▶ news_tag_affinity (decaying)
 //!                 ── ListNews ──▶ ranking.rs (interests + random picks)
+//!                 ── consent ──▶ training.rs ──▶ `tokuly news-training-export`
 //! ```
 //!
 //! Sources are managed by admins (`sources.rs`, `NewsAdminService`) and
@@ -26,3 +27,4 @@ mod svc;
 pub mod tagging;
 pub mod text;
 mod thumbnails;
+pub mod training;

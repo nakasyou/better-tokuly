@@ -197,6 +197,7 @@ impl Plans {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CalendarService for Plans {
     async fn get_calendar(
         &self,

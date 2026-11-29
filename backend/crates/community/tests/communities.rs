@@ -244,6 +244,14 @@ async fn editing_needs_an_admin() {
         assert_eq!(ctx.reason(SVC, "UpdateCommunity", Some(user), &rename).await, "PERMISSION_DENIED");
     }
     assert_eq!(ctx.reason(SVC, "UpdateCommunity", None, &rename).await, "SIGN_IN_REQUIRED");
+    // The rule list of an update has the same limit as on creation (the request's rule).
+    let too_many_rules = UpdateCommunityRequest {
+        community_id: community.id.clone(),
+        rules: RuleList { rules: vec![Rule { title: "r".into(), ..Default::default() }; 21], ..Default::default() }
+            .into(),
+        ..Default::default()
+    };
+    assert_eq!(ctx.reason(SVC, "UpdateCommunity", Some(&admin), &too_many_rules).await, "TOO_MANY_RULES");
 
     let mut topic = ctx.app.listen_topic(&format!("community:{}", community.id)).await;
     let update = UpdateCommunityRequest {

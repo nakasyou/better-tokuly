@@ -17,8 +17,10 @@ syntax = "proto3";
 //   (not a `YYYY-MM-DD` date, or outside 2000-2100), RATE_LIMITED.
 package tokuly.school.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── Settings ─────────────────────────────
 
@@ -647,7 +649,17 @@ message TimetableEntryInput {
 message PutTimetableEntriesRequest {
   string term_id = 1;
   // 1 to 100 classes; no two for the same slot and week.
-  repeated TimetableEntryInput entries = 2;
+  repeated TimetableEntryInput entries = 2 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 100
+    },
+    (tokuly.common.v1.reason) = "NO_ENTRIES",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_ENTRIES"
+    }
+  ];
 }
 
 message PutTimetableEntriesResponse {
@@ -813,7 +825,10 @@ message FindCommonFreePeriodsRequest {
   int32 days = 2;
   // Friends to compare with (up to 50); every friend sharing a timetable
   // with the caller when empty.
-  repeated string user_ids = 3;
+  repeated string user_ids = 3 [
+    (buf.validate.field).repeated.max_items = 50,
+    (tokuly.common.v1.reason) = "TOO_MANY_USERS"
+  ];
 }
 
 // A period in which the caller has no class.
@@ -1449,7 +1464,10 @@ message CreateStudyRoomRequest {
   // What the host studies; optional.
   string subject_id = 6;
   // Friends to invite right away.
-  repeated string invite_user_ids = 7;
+  repeated string invite_user_ids = 7 [
+    (buf.validate.field).repeated.max_items = 50,
+    (tokuly.common.v1.reason) = "TOO_MANY_USERS"
+  ];
 }
 
 message CreateStudyRoomResponse {
@@ -1552,7 +1570,13 @@ enum TimerAction {
 
 message ControlStudyRoomTimerRequest {
   string room_id = 1;
-  TimerAction action = 2;
+  TimerAction action = 2 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "TIMER_ACTION_REQUIRED"
+  ];
 }
 
 message ControlStudyRoomTimerResponse {
@@ -1560,7 +1584,13 @@ message ControlStudyRoomTimerResponse {
 }
 
 message SendStudyRoomReactionRequest {
-  RoomReaction reaction = 1;
+  RoomReaction reaction = 1 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "REACTION_REQUIRED"
+  ];
   // A member to address; the whole room when empty.
   string to_user_id = 2;
 }
@@ -1570,7 +1600,17 @@ message SendStudyRoomReactionResponse {}
 message InviteToStudyRoomRequest {
   string room_id = 1;
   // 1 to 50 friends.
-  repeated string user_ids = 2;
+  repeated string user_ids = 2 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 50
+    },
+    (tokuly.common.v1.reason) = "NO_USERS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_USERS"
+    }
+  ];
 }
 
 message InviteToStudyRoomResponse {

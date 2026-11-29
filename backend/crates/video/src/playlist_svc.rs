@@ -47,6 +47,7 @@ impl Video {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl PlaylistService for Video {
     async fn create_playlist(
         &self,

@@ -18,8 +18,6 @@ use crate::{
     settings, text,
 };
 
-/// IDs accepted by one "mark as read / seen" call.
-pub(crate) const MAX_IDS: usize = 100;
 /// Sender blocks one user may make per hour.
 const BLOCKS_PER_HOUR: u32 = 120;
 
@@ -73,6 +71,7 @@ impl Ask {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl QuestionBoxService for Ask {
     async fn get_settings(
         &self,
@@ -273,12 +272,6 @@ impl QuestionBoxService for Ask {
     ) -> ServiceResult<MarkQuestionsReadResponse> {
         handle(async {
             let owner = ctx.user_id()?;
-            ensure!(
-                request.question_ids.len() <= MAX_IDS,
-                invalid,
-                "TOO_MANY_IDS",
-                "at most {MAX_IDS} questions per call"
-            );
             let ids = request.question_ids.iter().map(|id| parse_id(id)).collect::<AppResult<Vec<Uuid>>>()?;
             self.mark_read(owner, &ids, request.all).await?;
             ok(MarkQuestionsReadResponse { counts: self.inbox_counts(owner).await?.into(), ..Default::default() })

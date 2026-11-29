@@ -14,34 +14,53 @@ import { protoStringRule, protoTrueRule } from "../proto-rules";
  */
 
 /**
- * Whether `text` passes identity's `validate_email`, which is the server's own
- * policy rather than a standard. It must match exactly: valibot's `email()`
- * refuses addresses the server takes (`o'brien@…`, a punycode domain such as
- * `xn--r8jz45g.jp`), and its `rfcEmail()` differs both ways (`a@localhost`).
- * Lower case, at most 254 bytes. A local part of 1–64 printable ASCII
- * characters. A domain of `a-z`, `0-9`, `.` and `-` with a dot, which neither
- * starts nor ends it.
+ * Whether the server takes `text` as an account's address (core
+ * `mail::account_address`, used by identity's `validate_email`). Its syntax
+ * is lettre's `Address` (the `email_address` crate: RFC 5321/5322), so this
+ * mirrors that grammar rather than valibot's `email()` / `rfcEmail()`, which
+ * differ both ways. Then the server's own rules: ASCII, at most 254
+ * characters, and a domain that is a host name with a dot, not an IP.
+ *
+ * - local part, before the last `@`: 1–64 characters, a dot-atom of
+ *   `a-z 0-9 !#$%&'*+-/=?^_\`{|}~` (no leading, trailing or double dot), or
+ *   a quoted string (`"a b"`, with `\` escapes);
+ * - domain: labels of those characters, each starting and ending with a
+ *   letter or digit, at most 63 long.
+ *
+ * Checked against the server's function over 90,000 generated addresses (#932).
  */
+const ATEXT = "A-Za-z0-9!#$%&'*+\\-/=?^_`{|}~";
+const DOT_ATOM = new RegExp(`^[${ATEXT}]+(?:\\.[${ATEXT}]+)*$`);
+const QUOTED = /^"(?:[\x21\x23-\x5B\x5D-\x7E \t]|\\[\x21-\x7E])+"$/;
+const LABEL = new RegExp(`^[A-Za-z0-9](?:[${ATEXT}]{0,61}[A-Za-z0-9])?$`);
+const IPV4 = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/;
+
+const isIpv4 = (domain: string) =>
+  IPV4.test(domain) && domain.split(".").every((part) => Number(part) <= 255);
+
 function serverTakesAddress(text: string): boolean {
+  // ASCII before lower case: `toLowerCase` makes the Kelvin sign `K` an ASCII `k`.
+  if (!/^\p{ASCII}*$/u.test(text)) return false;
   const email = text.toLowerCase();
-  const at = email.indexOf("@");
-  if (at < 0 || new TextEncoder().encode(email).length > 254) return false;
+  const at = email.lastIndexOf("@");
+  if (email.length > 254 || at < 0) return false;
   const local = email.slice(0, at);
   const domain = email.slice(at + 1);
+  const quoted = local.length > 2 && local.startsWith('"') && local.endsWith('"');
   return (
     local.length > 0 &&
     local.length <= 64 &&
-    /^[\x21-\x3f\x41-\x7e]+$/.test(local) &&
+    (quoted ? QUOTED.test(local) : DOT_ATOM.test(local)) &&
     domain.includes(".") &&
-    !domain.startsWith(".") &&
-    !domain.endsWith(".") &&
-    /^[a-z0-9.-]+$/.test(domain)
+    domain.split(".").every((label) => LABEL.test(label)) &&
+    !isIpv4(domain)
   );
 }
 
 export const emailRule = v.pipe(
   v.string(),
-  v.trim(),
+  // The server trims Unicode white space (Rust's `trim`), which is not quite JavaScript's.
+  v.transform((text) => text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "")),
   v.nonEmpty("EMAIL_INVALID"),
   v.check(serverTakesAddress, "EMAIL_INVALID"),
 );

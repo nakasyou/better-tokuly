@@ -27,6 +27,7 @@ fn authorization_request(request: Option<&AuthorizationRequest>) -> AppResult<Au
         .ok_or_else(|| AppError::invalid("AUTHORIZATION_REQUEST_INVALID", "the authorization request is missing"))
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AuthorizationService for Dev {
     async fn get_public_app(
         &self,

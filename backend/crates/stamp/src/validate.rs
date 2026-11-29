@@ -7,8 +7,6 @@ use unicode_normalization::UnicodeNormalization as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 pub const MAX_STAMPS_PER_PACK: usize = 120;
-/// Stamps accepted by one AddStamps call.
-pub const MAX_STAMPS_PER_REQUEST: usize = 30;
 /// Lowest price of a paid pack. Below this the platform fee rounds to nothing.
 pub const MIN_PAID_PRICE: i32 = 10;
 pub const MAX_PRICE: i32 = 10_000;

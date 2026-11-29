@@ -8,6 +8,7 @@ use crate::Plans;
 /// Largest page of the poll list.
 const MAX_PAGE: i64 = 50;
 
+#[protovalidate_buffa::connect_impl]
 impl PollService for Plans {
     async fn create_poll(
         &self,

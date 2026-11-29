@@ -47,11 +47,10 @@ pub(crate) fn memo(input: &str, what: &str) -> AppResult<String> {
 
 /// `#rrggbb` (stored lowercase), or empty for "none given".
 pub(crate) fn color(input: &str) -> AppResult<String> {
-    let color = input.trim().to_ascii_lowercase();
-    let ok = color.is_empty()
-        || (color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit()));
-    ensure!(ok, invalid, "COLOR_INVALID", "colours are written #rrggbb");
-    Ok(color)
+    if input.trim().is_empty() {
+        return Ok(String::new());
+    }
+    tokuly_core::color::hex_rgb(input).ok_or_else(|| AppError::invalid("COLOR_INVALID", "colours are written #rrggbb"))
 }
 
 /// At most one emoji (one grapheme cluster), or empty.

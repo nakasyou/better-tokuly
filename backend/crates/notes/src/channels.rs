@@ -250,13 +250,10 @@ impl ChannelInput {
 
 /// `#rrggbb` (lowercased), or empty for the default.
 pub(crate) fn validate_color(input: &str) -> AppResult<String> {
-    let color = input.trim();
-    if color.is_empty() {
+    if input.trim().is_empty() {
         return Ok(String::new());
     }
-    let valid = color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit());
-    ensure!(valid, invalid, "INVALID_COLOR", "a colour is written #rrggbb");
-    Ok(color.to_ascii_lowercase())
+    tokuly_core::color::hex_rgb(input).ok_or_else(|| AppError::invalid("INVALID_COLOR", "a colour is written #rrggbb"))
 }
 
 /// A `LIKE` pattern matching names that contain `query` literally

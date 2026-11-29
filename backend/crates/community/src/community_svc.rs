@@ -13,6 +13,7 @@ fn asset_change(value: Option<&str>) -> AppResult<Option<Option<Uuid>>> {
     value.map(parse_opt_id).transpose()
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CommunityService for Domain {
     async fn create_community(
         &self,

@@ -43,8 +43,10 @@ syntax = "proto3";
 // by a suspended account, for everyone but that account.
 package tokuly.shorts.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/media/v1/media.proto";
 
 // ───────────────────────────── Shorts ─────────────────────────────
@@ -413,7 +415,10 @@ message GetShortResponse {
 }
 
 message BatchGetShortsRequest {
-  repeated string short_ids = 1;
+  repeated string short_ids = 1 [
+    (buf.validate.field).repeated.max_items = 50,
+    (tokuly.common.v1.reason) = "TOO_MANY_SHORTS"
+  ];
 }
 
 message BatchGetShortsResponse {
@@ -675,7 +680,10 @@ message PlaybackReport {
 }
 
 message ReportPlaybackRequest {
-  repeated PlaybackReport reports = 1;
+  repeated PlaybackReport reports = 1 [
+    (buf.validate.field).repeated.max_items = 50,
+    (tokuly.common.v1.reason) = "TOO_MANY_REPORTS"
+  ];
 }
 
 message ReportPlaybackResponse {

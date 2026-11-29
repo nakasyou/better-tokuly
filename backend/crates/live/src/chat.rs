@@ -45,8 +45,6 @@ pub const MIN_TIMEOUT_SECONDS: i32 = 10;
 pub const MAX_TIMEOUT_SECONDS: i32 = 14 * 24 * 3600;
 /// Messages returned by one replay request.
 pub const REPLAY_LIMIT: i64 = 500;
-/// Longest stretch one replay request may cover: ten minutes.
-pub const MAX_REPLAY_SPAN_MS: i64 = 600_000;
 
 pub const KIND_TEXT: i32 = ChatMessageKind::CHAT_MESSAGE_KIND_TEXT as i32;
 pub const KIND_STAMP: i32 = ChatMessageKind::CHAT_MESSAGE_KIND_STAMP as i32;

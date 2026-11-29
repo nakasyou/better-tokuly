@@ -32,8 +32,10 @@ syntax = "proto3";
 // lists it.
 package tokuly.chat.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/media/v1/media.proto";
 
 // ───────────────────────────── Conversations ─────────────────────────────
@@ -715,7 +717,14 @@ message Reaction {
 message SendMessageRequest {
   string conversation_id = 1;
   // Idempotency key chosen by the client, 1-64 characters (a UUID works well).
-  string client_id = 2;
+  string client_id = 2 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_bytes: 64
+      pattern: "^\\P{Cc}*$"
+    },
+    (tokuly.common.v1.reason) = "CLIENT_ID_INVALID"
+  ];
   // The message text, or the caption of a media message. At most 4000 characters.
   string text = 3;
   string stamp_id = 4;
@@ -815,11 +824,53 @@ message SearchMessagesResponse {
 
 message ForwardMessagesRequest {
   // Messages the caller can see, forwarded in conversation order.
-  repeated string message_ids = 1;
+  repeated string message_ids = 1 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 10
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "NOTHING_TO_FORWARD",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    },
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_MESSAGES"
+    }
+  ];
   // Where to; the caller must be able to send there.
-  repeated string conversation_ids = 2;
-  // Idempotency key for the whole request, 1-48 characters.
-  string client_id = 3;
+  repeated string conversation_ids = 2 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 10
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "NOTHING_TO_FORWARD",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    },
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_CONVERSATIONS"
+    }
+  ];
+  // Idempotency key for the whole request, 1-48 bytes (each copy adds a
+  // suffix of its own).
+  string client_id = 3 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_bytes: 48
+      pattern: "^\\P{Cc}*$"
+    },
+    (tokuly.common.v1.reason) = "CLIENT_ID_INVALID"
+  ];
 }
 
 message ForwardMessagesResponse {
@@ -840,7 +891,10 @@ message AddReactionResponse {
 
 message RemoveReactionRequest {
   string message_id = 1;
-  string emoji = 2;
+  string emoji = 2 [
+    (buf.validate.field).string.min_len = 1,
+    (tokuly.common.v1.reason) = "EMOJI_INVALID"
+  ];
 }
 
 message RemoveReactionResponse {
@@ -1037,7 +1091,14 @@ message AnswerPovRequest {
   // Uploads with purpose CHAT_IMAGE or CHAT_VIDEO.
   repeated string attachment_asset_ids = 2;
   // Idempotency key, 1-64 characters.
-  string client_id = 3;
+  string client_id = 3 [
+    (buf.validate.field).string = {
+      min_len: 1
+      max_bytes: 64
+      pattern: "^\\P{Cc}*$"
+    },
+    (tokuly.common.v1.reason) = "CLIENT_ID_INVALID"
+  ];
   // Optional caption.
   string text = 4;
 }

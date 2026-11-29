@@ -166,12 +166,6 @@ pub(crate) fn validate_request(
         "PAYOUT_NOTE_TOO_LONG",
         "the note is at most {MAX_TEXT_CHARS} characters"
     );
-    ensure!(
-        idempotency_key.len() <= 200,
-        invalid,
-        "IDEMPOTENCY_KEY_INVALID",
-        "an idempotency key is at most 200 characters"
-    );
     Ok(PayoutInput {
         coins,
         method,
@@ -619,7 +613,6 @@ mod tests {
             ("PAYOUT_DESTINATION_INVALID", validate_request(1000, BANK, "   ", "", "", 1000)),
             ("PAYOUT_DESTINATION_INVALID", validate_request(1000, BANK, &long, "", "", 1000)),
             ("PAYOUT_NOTE_TOO_LONG", validate_request(1000, BANK, "x", &long, "", 1000)),
-            ("IDEMPOTENCY_KEY_INVALID", validate_request(1000, BANK, "x", "", &"k".repeat(201), 1000)),
         ];
         for (reason, result) in cases {
             assert_eq!(result.unwrap_err().reason, reason);

@@ -24,6 +24,7 @@ async-trait.workspace = true
 axum.workspace = true
 connectrpc.workspace = true
 buffa.workspace = true
+protovalidate-buffa.workspace = true
 sqlx.workspace = true
 redis.workspace = true
 clickhouse.workspace = true

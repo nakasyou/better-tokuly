@@ -33,6 +33,7 @@ export const newsKeys = {
   article: (articleId: string) => ["feed", "news", "article", articleId] as const,
   tags: ["feed", "news", "tags"] as const,
   sources: ["feed", "news", "sources"] as const,
+  training: ["feed", "news", "training"] as const,
   admin: { sources: ["feed", "news", "admin", "sources"] as const },
 };
 
@@ -50,6 +51,14 @@ export function useNewsTags(limit = 20) {
   return useQuery({
     queryKey: [...newsKeys.tags, limit],
     queryFn: () => newsClient().listNewsTags({ limit }),
+  });
+}
+
+/** Whether the signed-in reader lets their clicks train the recommendations. */
+export function useNewsTrainingConsent() {
+  return useQuery({
+    queryKey: newsKeys.training,
+    queryFn: async () => (await newsClient().getNewsTrainingConsent({})).consent ?? null,
   });
 }
 

@@ -76,6 +76,7 @@ impl Dev {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl UsageService for Dev {
     async fn get_usage(
         &self,

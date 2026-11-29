@@ -14,9 +14,6 @@ use crate::{
     signals::{self, Report},
 };
 
-/// Most stays one `ReportPlayback` call may carry.
-const MAX_REPORTS: usize = 50;
-
 /// A feed page request: ten shorts unless the client asks otherwise.
 fn feed_page(page: Option<&tokuly_proto::common::PageRequestView<'_>>) -> Page {
     match page {
@@ -60,6 +57,7 @@ impl Shorts {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ShortFeedService for Shorts {
     async fn get_for_you_feed(
         &self,
@@ -118,12 +116,6 @@ impl ShortFeedService for Shorts {
             let viewer = self.viewer(&ctx).await?;
             let ip = ctx.client().ip.to_string();
             let req = request.to_owned_message();
-            ensure!(
-                req.reports.len() <= MAX_REPORTS,
-                invalid,
-                "TOO_MANY_REPORTS",
-                "at most {MAX_REPORTS} reports per call"
-            );
             let who = signals::viewer_key(core, viewer.user_id, &ip);
             core.cache.rate_limit(&format!("shorts-report:{who}"), 120, Duration::from_secs(60)).await?;
             let references: Vec<&str> = req.reports.iter().map(|report| report.short_id.as_str()).collect();

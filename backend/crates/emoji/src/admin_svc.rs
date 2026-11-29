@@ -128,6 +128,7 @@ impl Emoji {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl EmojiAdminService for Emoji {
     async fn list_review_queue(
         &self,
@@ -209,13 +210,6 @@ impl EmojiAdminService for Emoji {
             let moderator_id = moderator(&ctx)?;
             let only_state = Some(request.state.to_i32() as i16).filter(|state| *state != 0);
             // Names and aliases are stored lowercase; the query is compared as typed otherwise.
-            ensure!(
-                request.query.chars().count() <= validate::QUERY_MAX_CHARS,
-                invalid,
-                "QUERY_TOO_LONG",
-                "the query is at most {} characters",
-                validate::QUERY_MAX_CHARS
-            );
             let query = Some(validate::strip_colons(request.query).to_lowercase()).filter(|query| !query.is_empty());
             let author_id = parse_opt_id(request.author_id)?;
             let page = Page::from_view(request.page.as_option(), 100);

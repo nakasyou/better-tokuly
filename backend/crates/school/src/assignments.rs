@@ -442,6 +442,7 @@ impl School {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AssignmentService for School {
     async fn list_assignments(
         &self,

@@ -28,8 +28,10 @@ syntax = "proto3";
 //   response.
 package tokuly.ask.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── Question box ─────────────────────────────
 
@@ -349,7 +351,10 @@ message GetInboxCountsResponse {
 }
 
 message MarkQuestionsReadRequest {
-  repeated string question_ids = 1;
+  repeated string question_ids = 1 [
+    (buf.validate.field).repeated.max_items = 100,
+    (tokuly.common.v1.reason) = "TOO_MANY_IDS"
+  ];
   bool all = 2;
 }
 
@@ -910,7 +915,10 @@ message GetFlameSummaryResponse {
 }
 
 message MarkFlamesSeenRequest {
-  repeated string flame_ids = 1;
+  repeated string flame_ids = 1 [
+    (buf.validate.field).repeated.max_items = 100,
+    (tokuly.common.v1.reason) = "TOO_MANY_IDS"
+  ];
   bool all = 2;
 }
 

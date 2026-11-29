@@ -23,6 +23,7 @@ use crate::{
 
 const MAX_PAGE_SIZE: i64 = 50;
 
+#[protovalidate_buffa::connect_impl]
 impl HomeFeedService for Feed {
     async fn list_home_feed(
         &self,

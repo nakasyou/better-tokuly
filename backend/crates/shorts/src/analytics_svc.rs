@@ -21,6 +21,7 @@ impl Shorts {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ShortAnalyticsService for Shorts {
     async fn get_short_analytics(
         &self,

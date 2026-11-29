@@ -47,8 +47,10 @@ syntax = "proto3";
 // a suspended account, for everyone but that account.
 package tokuly.video.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/media/v1/media.proto";
 
 // ───────────────────────────── Channels ─────────────────────────────
@@ -280,7 +282,10 @@ message ListChannelVideosRequest {
   string channel_id = 1;
   ChannelVideoSort sort = 2;
   // Only videos of this origin; unspecified = all.
-  VideoOrigin origin = 3;
+  VideoOrigin origin = 3 [
+    (buf.validate.field).enum.defined_only = true,
+    (tokuly.common.v1.reason) = "ORIGIN_INVALID"
+  ];
   tokuly.common.v1.PageRequest page = 4;
 }
 
@@ -686,7 +691,10 @@ message GetVideoResponse {
 
 message BatchGetVideosRequest {
   // UUIDs or short IDs, at most 100.
-  repeated string video_ids = 1;
+  repeated string video_ids = 1 [
+    (buf.validate.field).repeated.max_items = 100,
+    (tokuly.common.v1.reason) = "TOO_MANY_IDS"
+  ];
 }
 
 message BatchGetVideosResponse {
@@ -697,7 +705,10 @@ message ListStudioVideosRequest {
   // One of the caller's channels; empty = all of them.
   string channel_id = 1;
   // Only videos in this status; unspecified = all.
-  VideoStatus status = 2;
+  VideoStatus status = 2 [
+    (buf.validate.field).enum.defined_only = true,
+    (tokuly.common.v1.reason) = "STATUS_INVALID"
+  ];
   tokuly.common.v1.PageRequest page = 3;
 }
 
@@ -860,7 +871,10 @@ enum TrafficSource {
 
 message StartPlaybackRequest {
   string video_id = 1;
-  TrafficSource source = 2;
+  TrafficSource source = 2 [
+    (buf.validate.field).enum.defined_only = true,
+    (tokuly.common.v1.reason) = "SOURCE_INVALID"
+  ];
   // Where playback starts (the resume position, a `?t=` value, or 0).
   double position_seconds = 3;
 }
@@ -1517,7 +1531,10 @@ message SendPartyMessageResponse {
 message InviteToPartyRequest {
   string party_id = 1;
   // Friends of the caller, at most 20 per call.
-  repeated string user_ids = 2;
+  repeated string user_ids = 2 [
+    (buf.validate.field).repeated.max_items = 20,
+    (tokuly.common.v1.reason) = "TOO_MANY_INVITES"
+  ];
 }
 
 message InviteToPartyResponse {}

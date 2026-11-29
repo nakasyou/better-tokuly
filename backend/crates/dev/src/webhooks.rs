@@ -355,6 +355,7 @@ impl Dev {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl WebhookService for Dev {
     async fn list_event_types(
         &self,

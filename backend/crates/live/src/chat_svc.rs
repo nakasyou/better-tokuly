@@ -61,6 +61,7 @@ impl Live {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl LiveChatService for Live {
     async fn send_chat_message(
         &self,
@@ -126,12 +127,6 @@ impl LiveChatService for Live {
             let caller = viewer.user_id.map(|id| id.to_string()).unwrap_or_else(|| ctx.client().ip);
             core.cache.rate_limit(&format!("live-replay:{caller}"), 240, Duration::from_secs(60)).await?;
             let (from, to) = (request.from_offset_ms, request.to_offset_ms);
-            ensure!(
-                from >= 0 && to > from && to - from <= chat::MAX_REPLAY_SPAN_MS,
-                invalid,
-                "REPLAY_RANGE_INVALID",
-                "ask for up to ten minutes of chat at a time"
-            );
             let mut rows = chat::replay(core, stream.id, from, to, &viewer.blocked, chat::REPLAY_LIMIT + 1).await?;
             let truncated = rows.len() as i64 > chat::REPLAY_LIMIT;
             rows.truncate(chat::REPLAY_LIMIT as usize);

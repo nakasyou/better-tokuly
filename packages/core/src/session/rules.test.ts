@@ -21,29 +21,49 @@ describe("the sign-up rules", () => {
     expect(reason(emailRule, "a@")).toBe("EMAIL_INVALID");
   });
 
-  it("take every address the server takes, and only those (identity `validate_email`)", () => {
+  it("take every address the server takes, and only those (core `mail::account_address`, lettre)", () => {
     for (const taken of [
       "o'brien@example.com",
       "first.last+tag@example.co.jp",
       "user@xn--r8jz45g.jp",
       "user@example.xn--p1ai",
       "a!#$%&*/=?^`{|}~@example.com",
-      "a..b@example.com",
       "x@example.c",
       "Upper@Example.COM",
+      // Quoted local parts, `@` and escapes inside them.
+      '"a b"@example.com',
+      '"a@b"@example.com',
+      '"a\\""@example.com',
+      // A label may hold the local part's symbols between letters or digits.
+      "a@x_y.example",
+      "a@999.1.1.1",
+      " a@example.com\u0085",
     ])
       expect(reason(emailRule, taken), taken).toBeUndefined();
     for (const refused of [
       "user@localhost",
       "a@.example.com",
       "a@example.com.",
-      "a@x_y.example",
       "a@b@example.com",
       `${"b".repeat(65)}@example.com`,
       `a@${"b".repeat(250)}.jp`,
       "ユーザー@example.com",
       "a@例え.jp",
       "a b@example.com",
+      // What lettre cannot send to (the old rule let these through).
+      "a..b@example.com",
+      ".a@example.com",
+      "a.@example.com",
+      "a(b)@example.com",
+      "a,b@example.com",
+      "a@-x.example",
+      "a@x-.example",
+      "a@exa..mple.com",
+      '"a\\"@example.com',
+      // An IP, and what only Unicode lower-casing or trimming makes ASCII.
+      "a@127.0.0.1",
+      "\u212Aa@example.com",
+      "\uFEFFa@example.com",
     ])
       expect(reason(emailRule, refused), refused).toBe("EMAIL_INVALID");
   });

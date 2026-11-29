@@ -7,6 +7,7 @@ use tokuly_proto::quest::*;
 
 use crate::{Quest, clock};
 
+#[protovalidate_buffa::connect_impl]
 impl MissionService for Quest {
     async fn list_missions(
         &self,

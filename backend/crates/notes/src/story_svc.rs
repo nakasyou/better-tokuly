@@ -12,6 +12,7 @@ use crate::{
 /// Largest page of the viewer list and the archive.
 const MAX_PAGE: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl StoryService for Notes {
     async fn create_story(
         &self,

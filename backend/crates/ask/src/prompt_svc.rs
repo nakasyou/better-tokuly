@@ -79,6 +79,7 @@ impl Ask {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl PromptService for Ask {
     async fn create_prompt(
         &self,

@@ -55,6 +55,7 @@ impl School {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl TimetableService for School {
     async fn list_layout_presets(
         &self,

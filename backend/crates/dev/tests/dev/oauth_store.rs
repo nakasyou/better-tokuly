@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use oauth_as::{
     ClientId, DeviceGrant, DeviceGrantState,
+    authorization::AuthorizationCodeRecord,
     scope::ScopeSet,
     store::{RevocationWindow, Storage, WriteOutcome},
     token::{IssuedToken, RefreshTokenRecord},
@@ -94,6 +95,31 @@ fn family_token(access_token: &str, family_id: &str) -> IssuedToken {
     .expect("an IssuedToken")
 }
 
+/// An authorization code waiting to be redeemed. The record is
+/// `#[non_exhaustive]`, so it is built the way the store reads it.
+fn issued_code(code: &str) -> AuthorizationCodeRecord {
+    let at = |t: SystemTime| {
+        let since = t.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+        serde_json::json!({ "secs_since_epoch": since.as_secs(), "nanos_since_epoch": since.subsec_nanos() })
+    };
+    let now = SystemTime::now();
+    serde_json::from_value(serde_json::json!({
+        "code": code,
+        "client_id": "app-rekey",
+        "redirect_uri": "https://app.example/callback",
+        "redirect_uri_was_explicit": true,
+        "scope": "profile:read",
+        "subject": "u1",
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256",
+        "resource": [],
+        "issued_at": at(now),
+        "expires_at": at(now + Duration::from_secs(60)),
+        "state": "Issued",
+    }))
+    .expect("an AuthorizationCodeRecord")
+}
+
 /// A refresh token of a chain without an absolute lifetime: what nobody may
 /// lose to a change of the server secret.
 fn lasting_refresh_token(refresh_token: &str, family_id: &str) -> RefreshTokenRecord {
@@ -123,6 +149,8 @@ async fn tokuly_rekey_moves_every_record_to_the_new_secret() {
     assert!(old.put_token(access.clone()).await.unwrap().is_applied());
     let refresh = lasting_refresh_token("rt-rekey", "family-rekey");
     assert!(old.put_refresh_token(refresh.clone()).await.unwrap().is_applied());
+    let code = issued_code("ac-rekey");
+    old.put_authorization_code(code.clone()).await.unwrap();
 
     // TOKULY_SECRET changed, the old one is the previous one, `tokuly rekey` ran ...
     let rotated = Keys::new(new_secret).with_previous(old_secret);
@@ -138,7 +166,57 @@ async fn tokuly_rekey_moves_every_record_to_the_new_secret() {
     assert_eq!(new.take_device_grant("dc-rekey").await.unwrap(), None, "still single use");
     assert_eq!(new.take_refresh_token("rt-rekey").await.unwrap(), Some(refresh));
     assert_eq!(new.take_refresh_token("rt-rekey").await.unwrap(), None);
+    assert_eq!(new.take_authorization_code("ac-rekey").await.unwrap(), Some(code));
+    assert_eq!(new.take_authorization_code("ac-rekey").await.unwrap(), None);
     new.delete_token("at-rekey").await.unwrap();
+}
+
+#[tokio::test]
+async fn rows_rekey_cannot_move_are_kept_and_counted_not_lost() {
+    let Ctx { app, .. } = start().await;
+    let (old_secret, new_secret) = ("kept-old-kept-old-kept-old-kept-old", "kept-new-kept-new-kept-new-kept-new");
+    let (old_keys, new_keys) = (Keys::new(old_secret), Keys::new(new_secret));
+    let old = OAuthStore::new(app.core.db.clone(), old_keys.clone());
+    let new = OAuthStore::new(app.core.db.clone(), new_keys.clone());
+    // A user code held twice, once under each secret (the index cannot see across them) ...
+    old.put_device_grant(device_grant("dc-kept-old", "KPTC-DDZZ")).await.unwrap();
+    new.put_device_grant(device_grant("dc-kept-new", "KPTC-DDZZ")).await.unwrap();
+    // ... and a code row whose record does not hold its code.
+    let broken = old_keys.seal("oauth/code", br#"{"no_code_here":true}"#);
+    sqlx::query(
+        "INSERT INTO dev_oauth_codes (code_hash, client_id, subject, expires_at_ns, sealed) VALUES ($1, 'app-kept', 'u1', 0, $2)",
+    )
+    .bind(old_keys.token_hash("ac-kept"))
+    .bind(&broken)
+    .execute(&app.core.db)
+    .await
+    .unwrap();
+    // A row that moves as usual, next to them.
+    old.put_device_grant(device_grant("dc-kept-moves", "KPTM-VVSS")).await.unwrap();
+
+    let rotated = Keys::new(new_secret).with_previous(old_secret);
+    let mut kept = 0;
+    for column in tokuly_dev::SEALED {
+        // Neither row stops the run.
+        kept += tokuly_core::rekey::rekey(&app.core.db, &rotated, column).await.unwrap().kept;
+    }
+    assert_eq!(kept, 2, "each is counted: it still needs the previous secret");
+    // Both still open with the previous secret, and only with it.
+    assert!(new.get_device_grant("dc-kept-old").await.unwrap().is_none());
+    let both = OAuthStore::new(app.core.db.clone(), rotated);
+    assert!(both.get_device_grant("dc-kept-old").await.unwrap().is_some());
+    let sealed: Vec<u8> = sqlx::query_scalar("SELECT sealed FROM dev_oauth_codes WHERE client_id = 'app-kept'")
+        .fetch_one(&app.core.db)
+        .await
+        .unwrap();
+    assert_eq!(sealed, broken, "left as it was");
+    // The rest moved.
+    assert!(new.get_device_grant("dc-kept-moves").await.unwrap().is_some());
+    assert!(new.get_device_grant("dc-kept-new").await.unwrap().is_some());
+    for device_code in ["dc-kept-old", "dc-kept-new", "dc-kept-moves"] {
+        both.take_device_grant(device_code).await.unwrap();
+    }
+    sqlx::query("DELETE FROM dev_oauth_codes WHERE client_id = 'app-kept'").execute(&app.core.db).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -204,4 +282,73 @@ async fn an_authorization_moved_by_the_migration_is_a_consent_the_library_reads(
     assert_eq!(consent.granted_at, granted, "to the microsecond");
     assert_eq!(granted_at_ns, granted.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as i64);
     assert!(consent.resource.is_empty() && consent.authentication.is_none());
+}
+
+/// A consent record of `client_id` and `subject`, as the library keeps one.
+fn consent(consent_id: &str, client_id: &str, subject: &str) -> oauth_as::consent::ConsentRecord {
+    serde_json::from_value(serde_json::json!({
+        "consent_id": consent_id,
+        "client_id": client_id,
+        "subject": subject,
+        "scope": "chat:read",
+        "resource": [],
+        "granted_at": { "secs_since_epoch": 1_795_000_000u64, "nanos_since_epoch": 0 },
+        "authentication": null,
+    }))
+    .expect("a consent record")
+}
+
+#[tokio::test]
+async fn a_pair_taken_while_comparing_is_a_lost_race_not_an_error() {
+    let Ctx { app, .. } = start().await;
+    let store = OAuthStore::new(app.core.db.clone(), app.core.keys.clone());
+    let (client_id, subject) = (uuid::Uuid::now_v7().to_string(), uuid::Uuid::now_v7().to_string());
+    let theirs = consent("theirs", &client_id, &subject);
+
+    // A writer outside the store's lock creates the pair's record and has not
+    // committed yet: the store does not see it, and its insert waits on it at
+    // the one-per-pair index.
+    let mut other = app.core.db.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO dev_oauth_consents (consent_id, client_id, subject, granted_at_ns, record) VALUES ($1, $2, $3, 0, $4)",
+    )
+    .bind("theirs")
+    .bind(&client_id)
+    .bind(&subject)
+    .bind(serde_json::to_value(&theirs).unwrap())
+    .execute(&mut *other)
+    .await
+    .unwrap();
+    let racing = {
+        let (store, ours) = (store, consent("ours", &client_id, &subject));
+        tokio::spawn(async move { store.compare_and_swap_consent(None, ours).await })
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO dev_oauth_consents%'",
+            )
+            .fetch_one(&app.core.db)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the store's insert waits on the other writer's record");
+    other.commit().await.unwrap();
+
+    assert_eq!(racing.await.unwrap().map_err(|e| e.to_string()), Ok(false), "lost, not failed");
+    let held: Vec<String> =
+        sqlx::query_scalar("SELECT consent_id FROM dev_oauth_consents WHERE client_id = $1 AND subject = $2")
+            .bind(&client_id)
+            .bind(&subject)
+            .fetch_all(&app.core.db)
+            .await
+            .unwrap();
+    assert_eq!(held, ["theirs"]);
 }

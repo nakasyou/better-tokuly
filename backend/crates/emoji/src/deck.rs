@@ -7,10 +7,9 @@ use tokuly_proto::emoji::PickerItem;
 use crate::{catalog::Snapshot, config::EmojiConfig, usage::Item, validate::DECK_MAX_ITEMS};
 
 /// Reads the items of a deck a client wants to save. Duplicates are dropped
-/// (the first occurrence keeps its place). Errors: `DECK_TOO_LONG`,
-/// `DECK_ITEM_INVALID`.
+/// (the first occurrence keeps its place). Errors: `DECK_ITEM_INVALID` (how
+/// many is the request's rule).
 pub fn parse(input: &[String]) -> AppResult<Vec<Item>> {
-    ensure!(input.len() <= DECK_MAX_ITEMS, invalid, "DECK_TOO_LONG", "a deck holds at most {DECK_MAX_ITEMS} emoji");
     let mut items = Vec::with_capacity(input.len());
     for text in input {
         let Some(item) = Item::parse(text) else {
@@ -95,11 +94,10 @@ mod tests {
     }
 
     #[test]
-    fn decks_refuse_what_is_no_emoji_and_overlong_lists() {
+    fn decks_refuse_what_is_no_emoji() {
         assert_eq!(parse(&strings(&["hello world"])).unwrap_err().reason, "DECK_ITEM_INVALID");
         assert_eq!(parse(&strings(&["👍", ""])).unwrap_err().reason, "DECK_ITEM_INVALID");
         let long: Vec<String> = (0..=DECK_MAX_ITEMS).map(|i| format!(":emoji_{i}:")).collect();
-        assert_eq!(parse(&long).unwrap_err().reason, "DECK_TOO_LONG");
         assert_eq!(parse(&long[..DECK_MAX_ITEMS]).unwrap().len(), DECK_MAX_ITEMS);
     }
 

@@ -181,12 +181,6 @@ impl Plans {
         wanted: Rsvp,
         comment: &str,
     ) -> AppResult<(Plan, Rsvp)> {
-        ensure!(
-            matches!(wanted, Rsvp::RSVP_GOING | Rsvp::RSVP_MAYBE | Rsvp::RSVP_DECLINED),
-            invalid,
-            "RSVP_INVALID",
-            "answer going, maybe or declined"
-        );
         let comment = input::line(comment, MAX_COMMENT, "COMMENT_TOO_LONG")?;
         let core = &self.core;
         // Every change of mind reaches the host and everyone's screen.
@@ -457,7 +451,6 @@ impl Plans {
         target: Uuid,
         role: PlanRole,
     ) -> AppResult<Plan> {
-        ensure!(role != PlanRole::PLAN_ROLE_UNSPECIFIED, invalid, "ROLE_INVALID", "choose a role");
         self.limit_management(user_id).await?;
         let mut tx = self.core.db.begin().await?;
         let mut access = load_access(&mut tx, plan_id, user_id, true).await?;

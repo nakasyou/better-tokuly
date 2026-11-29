@@ -14,8 +14,10 @@ syntax = "proto3";
 // (SystemService.ListAuditLog).
 package tokuly.admin.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/identity/v1/identity.proto";
 
 // ───────────────────────────── Moderation ─────────────────────────────
@@ -696,7 +698,10 @@ message CreateFlagRequest {
   // Defaults to 100 when not set.
   optional int32 rollout_percent = 4;
   // At most 1000 users.
-  repeated string allow_user_ids = 5;
+  repeated string allow_user_ids = 5 [
+    (buf.validate.field).repeated.max_items = 1000,
+    (tokuly.common.v1.reason) = "ALLOW_LIST_TOO_LONG"
+  ];
 }
 
 message CreateFlagResponse {
@@ -708,8 +713,12 @@ message UpdateFlagRequest {
   optional string description = 2;
   optional bool enabled = 3;
   optional int32 rollout_percent = 4;
-  // Users to add to the allow-list.
-  repeated string add_allow_user_ids = 5;
+  // Users to add to the allow-list (the list after the change holds at most
+  // 1000, which the server checks).
+  repeated string add_allow_user_ids = 5 [
+    (buf.validate.field).repeated.max_items = 1000,
+    (tokuly.common.v1.reason) = "ALLOW_LIST_TOO_LONG"
+  ];
   // Users to remove from the allow-list.
   repeated string remove_allow_user_ids = 6;
 }
@@ -1327,7 +1336,10 @@ message UpdateServerSettingRequest {
   string section = 1;
   string key = 2;
   // The new value as text (lists comma separated). Ignored with `reset`.
-  string value = 3;
+  string value = 3 [
+    (buf.validate.field).string.max_len = 16384,
+    (tokuly.common.v1.reason) = "SETTING_TOO_LONG"
+  ];
   // Removes the console value: the default (or a lower layer) applies again.
   bool reset = 4;
 }

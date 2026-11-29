@@ -366,6 +366,7 @@ export default {
   APP_DISABLED: "A disabled app cannot be changed or deleted",
   APP_NAME_INVALID: "The app name must be 1-60 characters",
   APP_NOT_FOUND: "This app does not exist",
+  AUTHORIZATION_FAILED: "Connecting to the app didn't go through. Try again in a moment",
   AUTHORIZATION_NOT_FOUND: "You are not connected to this app",
   AUTHORIZATION_REQUEST_INVALID: "The request is not valid, so it could not be allowed",
   BIO_TOO_LONG: "The bio is too long",
@@ -573,6 +574,8 @@ export default {
   INVALID_LANGUAGE: "That language can't be chosen",
   INVALID_TAG: "That tag cannot be used as a filter",
   NEWS_ARTICLE_NOT_FOUND: "This article is no longer available",
+  NEWS_TRAINING_CHOICE_REQUIRED: "Choose on or off",
+  NEWS_TRAINING_MINORS: "Helping improve recommendations is for people 18 and over",
   // notelists
   ANTENNA_NOT_FOUND: "Antenna not found",
   CANNOT_FOLLOW_OWN_LIST: "You can't follow your own list",

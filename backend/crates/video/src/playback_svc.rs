@@ -32,6 +32,7 @@ impl Video {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl PlaybackService for Video {
     async fn start_playback(
         &self,
@@ -47,7 +48,6 @@ impl PlaybackService for Video {
             ensure!(video.is_ready(), precondition, "PLAYBACK_BLOCKED", "the video is not ready to play");
             let blocked = access::age_block(core, &viewer, video.owner_id, video.age_restricted).await?;
             ensure!(blocked.is_none(), denied, "PLAYBACK_BLOCKED", "this video is age-restricted");
-            ensure!(request.source.as_known().is_some(), invalid, "SOURCE_INVALID", "unknown traffic source");
             let limiter = playback::viewer_key(core, user_id, &client.ip);
             core.cache.rate_limit(&format!("video-play:{limiter}"), 120, Duration::from_secs(60)).await?;
 

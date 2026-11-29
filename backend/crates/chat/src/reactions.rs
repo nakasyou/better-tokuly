@@ -165,7 +165,6 @@ impl Chat {
     ) -> AppResult<Vec<pb::ReactionCount>> {
         // Not checked against the emoji rules: a reaction kept from rules that
         // have since changed can still be taken back. Only one's own row matches.
-        ensure!(!emoji.is_empty(), invalid, "EMOJI_INVALID", "name the emoji to take back");
         let (_, row) = self.message_access(user_id, message_id).await?;
         let removed = sqlx::query("DELETE FROM chat_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3")
             .bind(message_id)

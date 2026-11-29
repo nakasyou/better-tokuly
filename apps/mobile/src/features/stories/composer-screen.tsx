@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { media, notes } from "@tokuly/api";
+import { maxItems, media, notes } from "@tokuly/api";
 import { durationLimit } from "@tokuly/core/errors";
 import { friendQueries } from "@tokuly/core/friends";
 import { clock } from "@tokuly/core/shorts";
@@ -22,7 +22,7 @@ import { errorMessage } from "#/lib/errors";
 import i18n from "#/lib/i18n";
 import { useTheme } from "#/lib/theme";
 
-const MAX_ITEMS = 10;
+const MAX_ITEMS = maxItems(notes.CreateStoryRequestSchema, "items") ?? Infinity;
 const MAX_TITLE = 140;
 const MAX_CAPTION = 200;
 /** As many close friends as a story may name. */

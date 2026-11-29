@@ -18,8 +18,6 @@ use crate::{
     sounds::SoundChoice,
 };
 
-/// Most shorts one `BatchGetShorts` call may ask for.
-const MAX_BATCH: usize = 50;
 /// Largest page of the lists in this service.
 const MAX_PAGE: i64 = 50;
 
@@ -86,6 +84,7 @@ impl Shorts {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ShortService for Shorts {
     async fn create_short(
         &self,
@@ -215,12 +214,6 @@ impl ShortService for Shorts {
             let core = &self.core;
             let viewer = self.viewer(&ctx).await?;
             let req = request.to_owned_message();
-            ensure!(
-                req.short_ids.len() <= MAX_BATCH,
-                invalid,
-                "TOO_MANY_SHORTS",
-                "at most {MAX_BATCH} shorts per call"
-            );
             let mut rows = Vec::with_capacity(req.short_ids.len());
             for reference in &req.short_ids {
                 if let Some(row) = shorts::find_ref(core, reference).await?

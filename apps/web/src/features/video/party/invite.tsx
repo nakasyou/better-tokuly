@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { social } from "@tokuly/api";
+import { maxItems, social, video } from "@tokuly/api";
 import { friendKeys } from "@tokuly/core/friends";
 import { Check, Copy, Send } from "lucide-react";
 import QRCode from "qrcode";
@@ -17,7 +17,7 @@ import { useTranslation } from "#/lib/use-translation";
 import { partyClient } from "../api";
 
 /** Friends that can be invited in one go. */
-const MAX_INVITES = 20;
+const MAX_INVITES = maxItems(video.InviteToPartyRequestSchema, "userIds") ?? Infinity;
 
 /**
  * The link people join a party with. It opens a page that works with or

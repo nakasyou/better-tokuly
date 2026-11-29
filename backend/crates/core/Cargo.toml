@@ -76,6 +76,7 @@ parking_lot.workspace = true
 moka.workspace = true
 lettre.workspace = true
 strsim.workspace = true
+csscolorparser.workspace = true
 
 [dev-dependencies]
 # The realtime tests publish and read back real event messages.

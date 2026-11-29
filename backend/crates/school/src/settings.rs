@@ -189,6 +189,7 @@ impl School {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl SchoolService for School {
     async fn get_school_settings(
         &self,

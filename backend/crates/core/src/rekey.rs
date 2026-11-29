@@ -35,7 +35,7 @@ pub struct Sealed {
 pub struct Hashed {
     pub column: &'static str,
     /// The credential, read out of the plaintext; `None` when it is not
-    /// there (the row is then left as it is and counted as unopened).
+    /// there (the row is then left as it is and counted as kept).
     pub credential: fn(&[u8]) -> Option<String>,
 }
 
@@ -94,6 +94,10 @@ pub struct Rekeyed {
     pub resealed: u64,
     /// Opens with neither secret (it was sealed under some other one): left as it is.
     pub unopened: u64,
+    /// Opens with the previous secret but stays under it: a credential inside
+    /// could not be read, or its keyed hash under the current secret is
+    /// another row's already. Lost once `TOKULY_SECRET_PREVIOUS` goes.
+    pub kept: u64,
 }
 
 /// Passes over a column before [`rekey`] gives up.
@@ -113,6 +117,7 @@ pub async fn rekey(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<
         let pass = pass(db, keys, column).await?;
         done.resealed += pass.resealed;
         done.unopened = pass.unopened;
+        done.kept = pass.kept;
         if pass.left == 0 {
             return Ok(done);
         }
@@ -129,6 +134,7 @@ pub async fn rekey(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<
 struct Pass {
     resealed: u64,
     unopened: u64,
+    kept: u64,
     /// Under the previous secret still: the row changed before it was written.
     left: u64,
 }
@@ -151,7 +157,7 @@ async fn pass(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<Pass>
         .map(|(i, hash)| format!(", {hash} = ${}", i + 4))
         .collect();
     let update = format!("UPDATE {table} SET {name} = {new}{and_hash} WHERE ctid = $3::tid AND {name} = {old}");
-    let mut pass = Pass { resealed: 0, unopened: 0, left: 0 };
+    let mut pass = Pass { resealed: 0, unopened: 0, kept: 0, left: 0 };
     let mut rows = sqlx::query_as::<_, (String, String, String)>(sqlx::AssertSqlSafe(select)).fetch(db);
     while let Some((ctid, label, encoded)) = rows.try_next().await? {
         let sealed = if text { b64url_decode(&encoded) } else { base64_decode(&encoded) };
@@ -165,7 +171,7 @@ async fn pass(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<Pass>
         };
         let Some(credentials) = hashes.iter().map(|hashed| (hashed.credential)(&plain)).collect::<Option<Vec<_>>>()
         else {
-            pass.unopened += 1;
+            pass.kept += 1;
             continue;
         };
         let resealed = keys.seal(&label, &plain);
@@ -177,9 +183,14 @@ async fn pass(db: &PgPool, keys: &Keys, column: &Sealed) -> anyhow::Result<Pass>
         for credential in &credentials {
             query = query.bind(keys.token_hash(credential));
         }
-        match query.execute(db).await?.rows_affected() {
-            0 => pass.left += 1,
-            written => pass.resealed += written,
+        match query.execute(db).await {
+            Ok(done) if done.rows_affected() == 0 => pass.left += 1,
+            Ok(done) => pass.resealed += done.rows_affected(),
+            // A keyed hash under the current secret that another row holds
+            // (two user codes that differ only in the secret they were hashed
+            // with): this row stays as it was, the others are still moved.
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => pass.kept += 1,
+            Err(e) => return Err(e.into()),
         }
     }
     Ok(pass)

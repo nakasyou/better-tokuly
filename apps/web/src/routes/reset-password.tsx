@@ -77,7 +77,12 @@ function ResetPassword() {
         ) : (
           <TextField
             label={t("signUp.email")}
-            type="email"
+            // Text with the e-mail keyboard: the browser's own check of `type="email"` refuses
+            // addresses the server takes (quoted local parts); the server's answer says what is wrong.
+            type="text"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
             value={value}
             onChange={(e) => setValue(e.target.value)}
             autoComplete="email"

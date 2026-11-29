@@ -6,6 +6,7 @@ use tokuly_video::channels;
 
 use crate::{Live, access::Viewer, chat, gifts, streams, tiers};
 
+#[protovalidate_buffa::connect_impl]
 impl LiveGiftService for Live {
     async fn get_gift_tiers(
         &self,

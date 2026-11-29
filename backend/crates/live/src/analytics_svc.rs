@@ -11,6 +11,7 @@ use crate::{
     streams::{self, StreamRow, stream_columns},
 };
 
+#[protovalidate_buffa::connect_impl]
 impl LiveAnalyticsService for Live {
     async fn get_realtime_stats(
         &self,

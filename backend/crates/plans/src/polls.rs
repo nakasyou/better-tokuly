@@ -606,8 +606,6 @@ impl Plans {
         let zone = input::zone(&req.time_zone, dates::zone_of(core, user_id).await?)?;
         let title = input::required_line(&req.title, MAX_TITLE, "TITLE_REQUIRED", "TITLE_TOO_LONG")?;
         let description = input::paragraph(&req.description, MAX_DESCRIPTION, "DESCRIPTION_TOO_LONG")?;
-        ensure!(!req.slots.is_empty(), invalid, "SLOTS_REQUIRED", "a poll needs at least one candidate");
-        ensure!(req.slots.len() <= MAX_SLOTS, invalid, "TOO_MANY_SLOTS", "a poll holds at most {MAX_SLOTS} candidates");
         let candidates = parse_slots(&req.slots, zone, now)?;
         let deadline = parse_deadline(req.deadline.as_option().map(from_ts), now)?;
         let invitees = input::people(&req.invitee_ids, user_id)?;

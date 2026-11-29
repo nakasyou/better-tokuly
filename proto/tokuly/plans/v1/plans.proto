@@ -19,8 +19,10 @@ syntax = "proto3";
 //   USD) with an ISO 4217 code. No real money moves and coins are not involved.
 package tokuly.plans.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── ひま ─────────────────────────────
 
@@ -550,7 +552,13 @@ message LeavePlanResponse {}
 message SetPlanRoleRequest {
   string plan_id = 1;
   string user_id = 2;
-  PlanRole role = 3;
+  PlanRole role = 3 [
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    },
+    (tokuly.common.v1.reason) = "ROLE_INVALID"
+  ];
 }
 
 message SetPlanRoleResponse {
@@ -560,7 +568,16 @@ message SetPlanRoleResponse {
 message RespondToPlanRequest {
   string plan_id = 1;
   // GOING, MAYBE or DECLINED.
-  Rsvp rsvp = 2;
+  Rsvp rsvp = 2 [
+    (buf.validate.field).enum = {
+      in: [
+        2,
+        3,
+        4
+      ]
+    },
+    (tokuly.common.v1.reason) = "RSVP_INVALID"
+  ];
   // At most 140 characters.
   string comment = 3;
 }
@@ -961,7 +978,17 @@ message CreatePollRequest {
   // At most 1000 characters.
   string description = 2;
   // 1 to 30 candidates, each once.
-  repeated PollSlotInput slots = 3;
+  repeated PollSlotInput slots = 3 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 30
+    },
+    (tokuly.common.v1.reason) = "SLOTS_REQUIRED",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_SLOTS"
+    }
+  ];
   // Friends of the caller.
   repeated string invitee_ids = 4;
   bool open_to_friends = 5;

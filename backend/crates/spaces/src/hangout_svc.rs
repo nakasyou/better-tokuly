@@ -5,6 +5,7 @@ use tokuly_proto::spaces::*;
 
 use crate::Spaces;
 
+#[protovalidate_buffa::connect_impl]
 impl HangoutService for Spaces {
     async fn create_hangout(
         &self,

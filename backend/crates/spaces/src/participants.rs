@@ -1138,7 +1138,9 @@ impl Spaces {
     /// named there. The sender recognises their own by `nonce`.
     pub(crate) async fn send_reaction(&self, user_id: Uuid, space_id: Uuid, emoji: &str, nonce: &str) -> AppResult<()> {
         let emoji = rules::emoji(emoji)?;
-        let nonce = rules::nonce(nonce)?;
+        // Everyone following the room sees the nonce: the request's rule lets
+        // nothing but a short token through (`SendReactionRequest.nonce`).
+        let nonce = nonce.to_owned();
         let space = self.visible_space(Some(user_id), space_id).await?;
         if !space.is_live() {
             return Err(not_live());

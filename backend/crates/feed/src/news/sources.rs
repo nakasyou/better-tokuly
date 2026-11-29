@@ -287,6 +287,7 @@ impl Feed {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl NewsAdminService for Feed {
     async fn list_managed_news_sources(
         &self,

@@ -14,6 +14,7 @@ use crate::{
 const PAGE: i64 = 30;
 const PAGE_MAX: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl ReactionService for Engagement {
     async fn set_reaction(
         &self,

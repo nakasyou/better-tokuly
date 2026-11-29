@@ -288,12 +288,6 @@ impl School {
             "DATE_RANGE_INVALID",
             "free periods are searched over 1 to {MAX_FREE_DAYS} days"
         );
-        ensure!(
-            request.user_ids.len() <= MAX_COMPARED,
-            invalid,
-            "TOO_MANY_USERS",
-            "compare with at most {MAX_COMPARED} friends at a time"
-        );
         let tz = local::time_zone(core, viewer).await?;
         let start = local::parse_opt_date(&request.start_date)?.unwrap_or_else(|| local::local_date(at, tz));
         let end = start + Duration::days(days as i64 - 1);

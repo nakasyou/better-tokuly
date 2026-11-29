@@ -28,6 +28,7 @@ impl Wallet {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl WalletAdminService for Wallet {
     async fn list_payout_queue(
         &self,

@@ -36,6 +36,7 @@ impl Stamp {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl StampLibraryService for Stamp {
     async fn get_library(
         &self,
@@ -150,12 +151,6 @@ impl StampLibraryService for Stamp {
     ) -> ServiceResult<ReorderInstalledPacksResponse> {
         handle(async {
             let user_id = ctx.user_id()?;
-            ensure!(
-                request.pack_ids.len() <= installs::MAX_INSTALLED as usize,
-                invalid,
-                "ORDER_MISMATCH",
-                "too many packs listed"
-            );
             let pack_ids = request.pack_ids.iter().map(|id| parse_id(id)).collect::<AppResult<Vec<Uuid>>>()?;
             installs::reorder(&self.core, user_id, &pack_ids).await?;
             ok(ReorderInstalledPacksResponse::default())

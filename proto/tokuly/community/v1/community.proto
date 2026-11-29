@@ -27,8 +27,10 @@ syntax = "proto3";
 //   author. Deleting or editing a post does not take back what was posted.
 package tokuly.community.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── Communities ─────────────────────────────
 
@@ -241,7 +243,10 @@ message Rule {
 
 // Wrapper so an update can tell "leave the rules alone" from "no rules".
 message RuleList {
-  repeated Rule rules = 1;
+  repeated Rule rules = 1 [
+    (buf.validate.field).repeated.max_items = 20,
+    (tokuly.common.v1.reason) = "TOO_MANY_RULES"
+  ];
 }
 
 // Wrapper so an update can tell "leave the list alone" from "empty list".
@@ -376,7 +381,10 @@ message CreateCommunityRequest {
   // At most 10, each at most 30 characters.
   repeated string tags = 7;
   // At most 20.
-  repeated Rule rules = 8;
+  repeated Rule rules = 8 [
+    (buf.validate.field).repeated.max_items = 20,
+    (tokuly.common.v1.reason) = "TOO_MANY_RULES"
+  ];
   // At most 5, each at most 200 characters.
   repeated string join_questions = 9;
   // Image upload, purpose COMMUNITY_ICON (AVATAR and CHANNEL_ICON, used

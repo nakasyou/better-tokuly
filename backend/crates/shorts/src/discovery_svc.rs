@@ -49,6 +49,7 @@ impl Shorts {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ShortDiscoveryService for Shorts {
     async fn list_user_shorts(
         &self,

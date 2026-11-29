@@ -43,6 +43,7 @@ impl Admin {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ModerationService for Admin {
     async fn list_cases(
         &self,

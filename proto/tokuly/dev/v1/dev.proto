@@ -32,8 +32,10 @@ syntax = "proto3";
 // is the web app's consent page, which is driven by `AuthorizationService`.
 package tokuly.dev.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── scopes and tokens ─────────────────────────────
 
@@ -268,7 +270,17 @@ message CreateAppRequest {
   string privacy_policy_url = 4;
   // 1-10 URIs: https, http on a loopback address, or (public clients) a
   // private-use scheme such as `com.example.app:/callback`. No fragments.
-  repeated string redirect_uris = 5;
+  repeated string redirect_uris = 5 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 10
+    },
+    (tokuly.common.v1.reason) = "REDIRECT_URI_REQUIRED",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_REDIRECT_URIS"
+    }
+  ];
   repeated string scopes = 6;
   AppClientType client_type = 7;
   // An image the caller uploaded (media domain); empty for no icon.
@@ -291,7 +303,17 @@ message UpdateAppRequest {
   string description = 3;
   string homepage_url = 4;
   string privacy_policy_url = 5;
-  repeated string redirect_uris = 6;
+  repeated string redirect_uris = 6 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 10
+    },
+    (tokuly.common.v1.reason) = "REDIRECT_URI_REQUIRED",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_REDIRECT_URIS"
+    }
+  ];
   repeated string scopes = 7;
   // Unset keeps the icon, empty removes it.
   optional string icon_asset_id = 8;
@@ -1308,7 +1330,13 @@ message MiniAppPerson {
 message GetMiniAppPeopleRequest {
   string app_id = 1;
   // The caller, and friends they picked; 1-20.
-  repeated string user_ids = 2;
+  repeated string user_ids = 2 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 21
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_PEOPLE"
+  ];
 }
 
 message GetMiniAppPeopleResponse {
@@ -1317,7 +1345,10 @@ message GetMiniAppPeopleResponse {
 }
 
 message CheckMiniAppFriendsRequest {
-  repeated string user_ids = 1;
+  repeated string user_ids = 1 [
+    (buf.validate.field).repeated.max_items = 200,
+    (tokuly.common.v1.reason) = "TOO_MANY_PEOPLE"
+  ];
 }
 
 message CheckMiniAppFriendsResponse {

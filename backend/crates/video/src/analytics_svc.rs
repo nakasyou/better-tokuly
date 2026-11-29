@@ -89,6 +89,7 @@ impl Video {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl StudioAnalyticsService for Video {
     async fn get_channel_analytics(
         &self,

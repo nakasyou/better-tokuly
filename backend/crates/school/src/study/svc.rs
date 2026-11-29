@@ -23,6 +23,7 @@ impl School {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl StudyService for School {
     async fn start_study_session(
         &self,

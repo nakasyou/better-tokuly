@@ -155,12 +155,6 @@ impl Wallet {
         provider_name: &str,
         idempotency_key: &str,
     ) -> AppResult<PurchaseRow> {
-        ensure!(
-            idempotency_key.len() <= 200,
-            invalid,
-            "IDEMPOTENCY_KEY_INVALID",
-            "an idempotency key is at most 200 characters"
-        );
         let provider = self.resolve_provider(provider_name)?;
         if let Some(existing) = purchase_by_key(&self.core.db, user_id, idempotency_key).await? {
             return self.resume_purchase(existing, package_id, provider).await;

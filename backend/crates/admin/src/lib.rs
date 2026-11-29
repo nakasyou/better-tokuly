@@ -148,14 +148,14 @@ impl Admin {
     ///
     /// Returns `true` when the role was granted by this call.
     pub async fn grant_bootstrap_admin(&self) -> AppResult<bool> {
-        let address = self.cfg.bootstrap_admin.trim().to_ascii_lowercase();
-        if address.is_empty() {
+        let configured = self.cfg.bootstrap_admin.trim();
+        if configured.is_empty() {
             return Ok(false);
         }
-        if !address.contains('@') || address.starts_with('@') {
-            tracing::warn!(value = %address, "TOKULY_ADMIN_USER must be an e-mail address; nobody is promoted");
+        let Some(address) = tokuly_core::mail::account_address(configured) else {
+            tracing::warn!(value = %configured, "TOKULY_ADMIN_USER must be an e-mail address; nobody is promoted");
             return Ok(false);
-        }
+        };
         // The record and the grant are one transaction: either the account is
         // admin and that is on record, or neither (and a later call tries
         // again). Everything here runs on that transaction's connection.

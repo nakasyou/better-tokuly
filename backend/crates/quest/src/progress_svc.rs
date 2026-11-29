@@ -190,6 +190,7 @@ impl Quest {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl QuestService for Quest {
     async fn get_progress(
         &self,

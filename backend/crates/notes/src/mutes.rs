@@ -22,7 +22,6 @@ use tokuly_social::graph;
 
 use crate::{Notes, hydrate::EntryRow, model::NoteRow, text, visibility::Viewer};
 
-pub const MAX_MUTED_WORDS: usize = 100;
 pub const MAX_MUTED_WORD_CHARS: usize = 100;
 pub const MAX_MUTED_THREADS: i64 = 1000;
 pub const MAX_RENOTE_MUTES: i64 = 1000;
@@ -54,9 +53,8 @@ fn compile(pattern: &str) -> Option<Regex> {
         .ok()
 }
 
-/// Checks and normalizes muted words (`INVALID_MUTED_WORD`, `TOO_MANY_MUTED_WORDS`).
+/// Checks and normalizes muted words (`INVALID_MUTED_WORD`; how many is the request's rule).
 pub(crate) fn check_words(words: &[MutedWord]) -> AppResult<Vec<MutedWord>> {
-    ensure!(words.len() <= MAX_MUTED_WORDS, invalid, "TOO_MANY_MUTED_WORDS", "at most {MAX_MUTED_WORDS} muted words");
     let mut out: Vec<MutedWord> = Vec::with_capacity(words.len());
     for word in words {
         let text = text::clean(&word.text);
@@ -351,8 +349,6 @@ mod tests {
         ] {
             assert_eq!(check_words(std::slice::from_ref(&bad)).unwrap_err().reason, "INVALID_MUTED_WORD", "{bad:?}");
         }
-        let many: Vec<MutedWord> = (0..=MAX_MUTED_WORDS).map(|i| word(&format!("w{i}"), false)).collect();
-        assert_eq!(check_words(&many).unwrap_err().reason, "TOO_MANY_MUTED_WORDS");
     }
 
     #[test]

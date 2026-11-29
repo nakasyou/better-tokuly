@@ -20,8 +20,6 @@ use crate::{
 const REACTIONS_PER_MINUTE: u32 = 120;
 /// `RecordNoteViews` calls one viewer may make per minute.
 const VIEW_REPORTS_PER_MINUTE: u32 = 120;
-/// Most notes in one `RecordNoteViews` or `BatchGetNotes` call.
-pub const MAX_NOTES_PER_CALL: usize = 100;
 /// How long a like or renote of the same note by the same person is not
 /// announced again (liking, unliking and liking again is not three notifications).
 const RENOTIFY_AFTER: Duration = Duration::from_secs(24 * 3600);

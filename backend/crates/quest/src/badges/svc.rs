@@ -1,6 +1,6 @@
 //! `BadgeService` and `QuestAdminService`: the catalogue, a player's
 //! badges, the showcase, the title, and awarding by hand.
-use std::{collections::HashSet, time::Duration};
+use std::time::Duration;
 
 use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
 use tokuly_core::prelude::*;
@@ -12,14 +12,12 @@ use super::{
     catalog::{self, CATALOG, FAMILIES},
     masked, owned, to_proto,
 };
-use crate::{
-    Quest,
-    profile::{MAX_SHOWCASE, title_of},
-};
+use crate::{Quest, profile::title_of};
 
 /// Friends shown as owners of a badge.
 const FRIEND_OWNERS_SHOWN: usize = 10;
 
+#[protovalidate_buffa::connect_impl]
 impl BadgeService for Quest {
     async fn list_badge_catalog(
         &self,
@@ -177,14 +175,6 @@ impl BadgeService for Quest {
             self.core.cache.rate_limit(&format!("quest:showcase:{user_id}"), 30, Duration::from_secs(60)).await?;
             let keys: Vec<String> = request.badge_keys.iter().map(|key| key.to_string()).collect();
             ensure!(
-                keys.len() <= MAX_SHOWCASE,
-                invalid,
-                "TOO_MANY_BADGES",
-                "a showcase holds at most {MAX_SHOWCASE} badges"
-            );
-            let distinct: HashSet<&String> = keys.iter().collect();
-            ensure!(distinct.len() == keys.len(), invalid, "DUPLICATE_BADGE", "a badge can be showcased once");
-            ensure!(
                 keys.iter().all(|key| catalog::find(key).is_some()),
                 precondition,
                 "BADGE_NOT_OWNED",
@@ -297,6 +287,7 @@ impl Quest {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl QuestAdminService for Quest {
     async fn award_badge(
         &self,

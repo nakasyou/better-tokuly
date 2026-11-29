@@ -198,7 +198,6 @@ impl Chat {
         text: &str,
     ) -> AppResult<(Access, PovRow, MessageRow)> {
         let core = &self.core;
-        content::validate_client_id(client_id, content::MAX_CLIENT_ID_LEN)?;
         let (access, request) = self.pov_access(user_id, request_id).await?;
         if request.target_id != user_id {
             return Err(not_yours());

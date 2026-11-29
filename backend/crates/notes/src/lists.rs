@@ -45,8 +45,6 @@ use crate::{
 pub const MAX_LISTS: i64 = 50;
 /// Members of one list.
 pub const MAX_MEMBERS: i64 = 500;
-/// Accounts added or removed in one call.
-pub const MAX_MEMBERS_PER_CALL: usize = 50;
 /// Public lists one person may follow.
 pub const MAX_FOLLOWED_LISTS: i64 = 200;
 pub const MAX_NAME_CHARS: usize = 50;
@@ -126,14 +124,8 @@ impl ListInput {
     }
 }
 
-/// Parses the accounts of a member change: at most 50, duplicates dropped.
+/// Parses the accounts of a member change (at most 50: the request's rule), duplicates dropped.
 pub(crate) fn member_ids<S: AsRef<str>>(ids: &[S]) -> AppResult<Vec<Uuid>> {
-    ensure!(
-        ids.len() <= MAX_MEMBERS_PER_CALL,
-        invalid,
-        "TOO_MANY_MEMBERS",
-        "at most {MAX_MEMBERS_PER_CALL} accounts per call"
-    );
     let mut seen = HashSet::new();
     Ok(parse_ids(ids)?.into_iter().filter(|id| seen.insert(*id)).collect())
 }
@@ -778,11 +770,9 @@ mod tests {
     }
 
     #[test]
-    fn member_changes_are_bounded_and_deduplicated() {
+    fn member_changes_are_deduplicated() {
         let one = Uuid::now_v7().to_string();
         assert_eq!(member_ids(&[one.clone(), one.clone()]).unwrap().len(), 1);
-        let many: Vec<String> = (0..51).map(|_| Uuid::now_v7().to_string()).collect();
-        assert_eq!(member_ids(&many).unwrap_err().reason, "TOO_MANY_MEMBERS");
     }
 
     #[test]

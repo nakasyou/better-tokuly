@@ -36,6 +36,7 @@ impl Chat {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ConversationService for Chat {
     async fn get_capabilities(
         &self,

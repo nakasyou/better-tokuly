@@ -266,6 +266,7 @@ impl Domain {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CommunityDiscoveryService for Domain {
     async fn list_directory(
         &self,

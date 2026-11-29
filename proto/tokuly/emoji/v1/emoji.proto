@@ -34,8 +34,10 @@ syntax = "proto3";
 // a Unicode emoji.
 package tokuly.emoji.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── Shared messages ─────────────────────────────
 
@@ -230,7 +232,10 @@ message GetCatalogResponse {
 
 message GetCatalogChangesRequest {
   // The `version` of the copy the client holds.
-  int64 since_version = 1;
+  int64 since_version = 1 [
+    (buf.validate.field).int64.gte = 0,
+    (tokuly.common.v1.reason) = "VERSION_INVALID"
+  ];
 }
 
 message GetCatalogChangesResponse {
@@ -317,7 +322,10 @@ message GetDeckResponse {
 
 message SetDeckRequest {
   // `:name:` or a Unicode emoji each, in the order to show them.
-  repeated string emojis = 1;
+  repeated string emojis = 1 [
+    (buf.validate.field).repeated.max_items = 100,
+    (tokuly.common.v1.reason) = "DECK_TOO_LONG"
+  ];
 }
 
 message SetDeckResponse {
@@ -334,7 +342,10 @@ message ResetDeckResponse {
 message RecordUseRequest {
   // `:name:` or a Unicode emoji each. An emoji used several times is listed
   // once; at most 50.
-  repeated string emojis = 1;
+  repeated string emojis = 1 [
+    (buf.validate.field).repeated.max_items = 50,
+    (tokuly.common.v1.reason) = "TOO_MANY_ITEMS"
+  ];
 }
 
 message RecordUseResponse {}
@@ -617,7 +628,10 @@ message ListEmojiRequest {
   // Only emoji in this state; unspecified lists all.
   EmojiState state = 1;
   // Part of a name or an alias. At most 64 characters.
-  string query = 2;
+  string query = 2 [
+    (buf.validate.field).string.max_len = 64,
+    (tokuly.common.v1.reason) = "QUERY_TOO_LONG"
+  ];
   // Only emoji of this category; the empty string means emoji without one.
   optional string category = 3;
   // Only emoji credited to this user.

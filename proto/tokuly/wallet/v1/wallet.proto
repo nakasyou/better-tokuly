@@ -15,8 +15,10 @@ syntax = "proto3";
 // ISO 4217 currency: 1000 JPY = ¥1,000, 499 USD = $4.99.
 package tokuly.wallet.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── Wallet ─────────────────────────────
 
@@ -263,7 +265,10 @@ message StartPurchaseRequest {
   // Client-generated key (up to 200 chars) making retries safe: starting
   // again with the same key returns the same purchase. Empty = no
   // de-duplication.
-  string idempotency_key = 3;
+  string idempotency_key = 3 [
+    (buf.validate.field).string.max_bytes = 200,
+    (tokuly.common.v1.reason) = "IDEMPOTENCY_KEY_INVALID"
+  ];
 }
 
 message StartPurchaseResponse {
@@ -560,7 +565,10 @@ message RequestPayoutRequest {
   // again with the same key returns the same request; the same key with
   // another amount, method or destination is IDEMPOTENCY_KEY_REUSED. Empty =
   // no de-duplication.
-  string idempotency_key = 5;
+  string idempotency_key = 5 [
+    (buf.validate.field).string.max_bytes = 200,
+    (tokuly.common.v1.reason) = "IDEMPOTENCY_KEY_INVALID"
+  ];
 }
 
 message RequestPayoutResponse {
@@ -760,7 +768,10 @@ message AdjustBalanceRequest {
   // Client-generated key (up to 200 chars) making retries safe: repeating
   // the call with the same key returns the first adjustment. Empty = no
   // de-duplication.
-  string idempotency_key = 5;
+  string idempotency_key = 5 [
+    (buf.validate.field).string.max_bytes = 200,
+    (tokuly.common.v1.reason) = "IDEMPOTENCY_KEY_INVALID"
+  ];
 }
 
 message AdjustBalanceResponse {

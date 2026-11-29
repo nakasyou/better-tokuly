@@ -502,6 +502,9 @@ const TABLE: &[(&str, &[(&str, Rule, Caller)])] = &[
         ("ListNewsTags", Read, Anyone),
         ("ResetNewsInterests", Write, SignedIn),
         ("ListNewsSources", Read, Anyone),
+        // What a person lets their clicks be used for: theirs to decide, not an application's.
+        ("GetNewsTrainingConsent", Session, SignedIn),
+        ("SetNewsTrainingConsent", Session, SignedIn),
     ]),
     ("tokuly.feed.v1.NewsAdminService", &[
         ("ListManagedNewsSources", Session, SignedIn),

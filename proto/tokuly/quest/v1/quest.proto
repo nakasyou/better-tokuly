@@ -16,8 +16,10 @@ syntax = "proto3";
 // - Nothing can be bought here except one streak restore a month.
 package tokuly.quest.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── XP and levels ─────────────────────────────
 
@@ -501,7 +503,17 @@ message ListUserBadgesResponse {
 }
 
 message SetShowcaseRequest {
-  repeated string badge_keys = 1;
+  repeated string badge_keys = 1 [
+    (buf.validate.field).repeated = {
+      max_items: 5
+      unique: true
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_BADGES",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.unique"
+      reason: "DUPLICATE_BADGE"
+    }
+  ];
 }
 
 message SetShowcaseResponse {

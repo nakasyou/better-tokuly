@@ -10,7 +10,7 @@ use crate::{
     Emoji, catalog, deck, emojis,
     model::{EmojiRow, Viewer, emoji_columns},
     usage::{self, Item},
-    validate::{self, MAX_USES_PER_CALL, RECENTS_KEPT},
+    validate::{self, RECENTS_KEPT},
 };
 
 /// Role that may see and change every emoji (admins hold every role).
@@ -39,6 +39,7 @@ fn list_limit(requested: i32, default: usize, max: usize) -> usize {
     if requested <= 0 { default } else { (requested as usize).min(max) }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl EmojiService for Emoji {
     async fn get_catalog(
         &self,
@@ -65,7 +66,6 @@ impl EmojiService for Emoji {
     ) -> ServiceResult<GetCatalogChangesResponse> {
         handle(async {
             let since = request.since_version;
-            ensure!(since >= 0, invalid, "VERSION_INVALID", "a catalogue version is never negative");
             self.core.cache.rate_limit(&format!("emoji-changes:{}", caller(&ctx)?), 240, MINUTE).await?;
             let snapshot = catalog::snapshot(&self.core).await?;
             let delta = snapshot.changes_since(since);
@@ -275,12 +275,6 @@ impl EmojiService for Emoji {
         handle(async {
             let user_id = ctx.user_id()?;
             let request = request.to_owned_message();
-            ensure!(
-                request.emojis.len() <= MAX_USES_PER_CALL,
-                invalid,
-                "TOO_MANY_ITEMS",
-                "report at most {MAX_USES_PER_CALL} emoji per call"
-            );
             self.core.cache.rate_limit(&format!("emoji-use:{user_id}"), 120, MINUTE).await?;
             let items: Vec<Item> = request.emojis.iter().filter_map(|text| Item::parse(text)).collect();
             let snapshot = catalog::snapshot(&self.core).await?;

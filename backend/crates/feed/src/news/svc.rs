@@ -353,6 +353,7 @@ fn client_key(ctx: &RequestContext) -> String {
     if ip.is_empty() { "unknown".to_owned() } else { ip }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl NewsService for Feed {
     async fn list_news(
         &self,
@@ -585,6 +586,34 @@ impl NewsService for Feed {
                 sources: rows.iter().map(|row| row.to_proto(&self.core)).collect(),
                 ..Default::default()
             })
+        })
+        .await
+    }
+
+    async fn get_news_training_consent(
+        &self,
+        ctx: RequestContext,
+        _request: ServiceRequest<'_, GetNewsTrainingConsentRequest>,
+    ) -> ServiceResult<GetNewsTrainingConsentResponse> {
+        handle(async {
+            let consent = self.training_consent(ctx.user_id()?).await?;
+            ok(GetNewsTrainingConsentResponse { consent: consent.into(), ..Default::default() })
+        })
+        .await
+    }
+
+    async fn set_news_training_consent(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, SetNewsTrainingConsentRequest>,
+    ) -> ServiceResult<SetNewsTrainingConsentResponse> {
+        handle(async {
+            let user_id = ctx.user_id()?;
+            let Some(enabled) = request.enabled else {
+                bail!(invalid, "NEWS_TRAINING_CHOICE_REQUIRED", "say whether it is on or off");
+            };
+            let consent = self.set_training_consent(user_id, enabled).await?;
+            ok(SetNewsTrainingConsentResponse { consent: consent.into(), ..Default::default() })
         })
         .await
     }

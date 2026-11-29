@@ -22,6 +22,7 @@ async-trait.workspace = true
 async-nats.workspace = true
 connectrpc.workspace = true
 buffa.workspace = true
+protovalidate-buffa.workspace = true
 sqlx.workspace = true
 redis.workspace = true
 serde.workspace = true

@@ -51,11 +51,6 @@ fn explicit_visibility(value: buffa::EnumValue<Visibility>) -> AppResult<i32> {
     }
 }
 
-fn status_filter(value: buffa::EnumValue<StreamStatus>) -> AppResult<i32> {
-    ensure!(value.as_known().is_some(), invalid, "STATUS_INVALID", "unknown stream status");
-    Ok(value.to_i32())
-}
-
 impl Live {
     /// The stream page as `viewer` sees it, who must already have been
     /// allowed to open it.
@@ -166,6 +161,7 @@ fn page_by_position(rows: Vec<StreamRow>, page: &Page) -> AppResult<(Vec<StreamR
     Ok((slice.into_iter().map(|(_, stream)| stream).collect(), info))
 }
 
+#[protovalidate_buffa::connect_impl]
 impl LiveStreamService for Live {
     async fn create_stream(
         &self,
@@ -335,7 +331,7 @@ impl LiveStreamService for Live {
             let core = &self.core;
             let viewer = Viewer::load(core, ctx.maybe_user_id()?).await?;
             let channel = channels::find_visible(core, &viewer, request.channel_id).await?;
-            let status = status_filter(request.status)?;
+            let status = request.status.to_i32();
             let page = Page::from_view(request.page.as_option(), 100);
             let before: Option<Uuid> = page.decode()?;
             let mut rows: Vec<StreamRow> = if viewer.is(channel.owner_id) {
@@ -678,12 +674,6 @@ impl LiveStreamService for Live {
             let session = ctx.maybe_auth()?.is_none_or(|auth| auth.is_session());
             let viewer = Viewer::load(core, user_id).await?;
             let stream = streams::find_watchable(core, &viewer, request.stream_id).await?;
-            ensure!(
-                request.client_id.len() <= 64,
-                invalid,
-                "CLIENT_ID_INVALID",
-                "the client ID is at most 64 characters"
-            );
             let key = match user_id {
                 Some(user_id) => ViewerKey::User(user_id),
                 None => ViewerKey::guest(core, request.client_id, &ctx.client().ip),

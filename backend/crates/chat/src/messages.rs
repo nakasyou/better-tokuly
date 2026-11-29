@@ -30,11 +30,6 @@ pub(crate) const CHAT_PURPOSES: &[AssetPurpose] = &[
     AssetPurpose::ASSET_PURPOSE_CHAT_AUDIO,
     AssetPurpose::ASSET_PURPOSE_CHAT_FILE,
 ];
-/// Messages forwarded by one request, and conversations they can go to.
-const MAX_FORWARD_MESSAGES: usize = 10;
-const MAX_FORWARD_TARGETS: usize = 10;
-/// Longest idempotency key of a forward (a per-message suffix is added).
-const MAX_FORWARD_CLIENT_ID_LEN: usize = 48;
 /// Largest page of messages.
 const MAX_MESSAGES_PAGE: i64 = 100;
 
@@ -226,7 +221,6 @@ impl Chat {
         req: &pb::SendMessageRequest,
     ) -> AppResult<(Access, MessageRow, bool)> {
         let conversation_id = parse_id(&req.conversation_id)?;
-        content::validate_client_id(&req.client_id, content::MAX_CLIENT_ID_LEN)?;
         let access = self.access(user_id, conversation_id).await?;
         // A retry gets the stored message back without being judged again.
         if let Some(existing) = self.find_by_client_id(conversation_id, user_id, &req.client_id).await? {
@@ -693,7 +687,6 @@ impl Chat {
         client_id: &str,
     ) -> AppResult<Vec<(Access, MessageRow)>> {
         let core = &self.core;
-        content::validate_client_id(client_id, MAX_FORWARD_CLIENT_ID_LEN)?;
         let mut sources: Vec<Uuid> = Vec::new();
         for id in message_ids {
             if !sources.contains(id) {
@@ -706,24 +699,6 @@ impl Chat {
                 targets.push(*id);
             }
         }
-        ensure!(
-            !sources.is_empty() && !targets.is_empty(),
-            invalid,
-            "NOTHING_TO_FORWARD",
-            "name the messages to forward and where to"
-        );
-        ensure!(
-            sources.len() <= MAX_FORWARD_MESSAGES,
-            invalid,
-            "TOO_MANY_MESSAGES",
-            "at most {MAX_FORWARD_MESSAGES} messages can be forwarded at once"
-        );
-        ensure!(
-            targets.len() <= MAX_FORWARD_TARGETS,
-            invalid,
-            "TOO_MANY_CONVERSATIONS",
-            "messages can be forwarded to at most {MAX_FORWARD_TARGETS} conversations at once"
-        );
 
         // The copies, in the order the originals were sent.
         let mut originals: Vec<MessageRow> = Vec::with_capacity(sources.len());

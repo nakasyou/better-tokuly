@@ -10,6 +10,7 @@ use crate::{
     visibility::Viewer,
 };
 
+#[protovalidate_buffa::connect_impl]
 impl NoteChannelService for Notes {
     async fn create_channel(
         &self,

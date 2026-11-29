@@ -118,12 +118,6 @@ fn edit_allow_list(current: &[Uuid], add: &[Uuid], remove: &[Uuid]) -> Vec<Uuid>
 impl Admin {
     /// Rejects allow-lists that are too long or name accounts that do not exist.
     async fn check_allow_list(&self, user_ids: &[Uuid]) -> AppResult<()> {
-        ensure!(
-            user_ids.len() <= ALLOW_LIST_MAX,
-            invalid,
-            "ALLOW_LIST_TOO_LONG",
-            "an allow-list holds at most {ALLOW_LIST_MAX} users"
-        );
         let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE id = ANY($1) AND deleted_at IS NULL")
             .bind(user_ids)
             .fetch_one(&self.core.db)
@@ -167,6 +161,7 @@ impl Admin {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl FeatureFlagService for Admin {
     async fn list_flags(
         &self,

@@ -16,8 +16,6 @@ pub const QUERY_MAX_CHARS: usize = 64;
 pub const DECK_MAX_ITEMS: usize = 100;
 /// Emoji a user's "recently used" list remembers.
 pub const RECENTS_KEPT: i64 = 64;
-/// Emoji one `RecordUse` call may report.
-pub const MAX_USES_PER_CALL: usize = 50;
 /// Emoji one bulk change may touch.
 pub const MAX_BULK_IDS: usize = 200;
 /// The longer side of an emoji picture must have at least this many pixels.

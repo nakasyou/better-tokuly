@@ -504,6 +504,7 @@ fn describe(mut schema: Value, description: &str) -> Value {
 /// open to anyone, and its answers are large.
 const REQUESTS_PER_MINUTE: u32 = 120;
 
+#[protovalidate_buffa::connect_impl]
 impl ReferenceService for Dev {
     async fn list_services(
         &self,

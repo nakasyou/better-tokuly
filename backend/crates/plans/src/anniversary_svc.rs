@@ -9,6 +9,7 @@ use crate::Plans;
 /// Largest page of the countdown list.
 const MAX_PAGE: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl AnniversaryService for Plans {
     async fn create_countdown(
         &self,

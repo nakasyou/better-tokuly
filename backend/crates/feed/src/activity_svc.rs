@@ -89,6 +89,7 @@ impl Feed {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ActivityService for Feed {
     async fn list_my_activity(
         &self,

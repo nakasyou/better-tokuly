@@ -89,6 +89,7 @@ impl Stamp {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl StampReviewService for Stamp {
     async fn list_review_queue(
         &self,

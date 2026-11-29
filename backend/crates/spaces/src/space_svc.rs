@@ -31,6 +31,7 @@ impl Spaces {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl SpaceService for Spaces {
     async fn get_spaces_config(
         &self,

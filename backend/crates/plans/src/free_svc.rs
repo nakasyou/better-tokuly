@@ -8,6 +8,7 @@ use crate::Plans;
 /// Largest page of any list in this service.
 const MAX_PAGE: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl FreeService for Plans {
     async fn set_free_status(
         &self,

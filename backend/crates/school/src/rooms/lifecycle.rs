@@ -35,7 +35,6 @@ use crate::{
 };
 
 pub(crate) const KIND_ROOM_INVITE: &str = "school.room_invite";
-const MAX_INVITES_PER_CALL: usize = 50;
 const MAX_INVITES: i64 = 200;
 /// Invitation notifications one host may cause one person per hour.
 const INVITE_NOTIFICATIONS_PER_HOUR: u32 = 3;
@@ -240,12 +239,6 @@ impl School {
 
     /// The friends of the host among `ids` who may be invited.
     async fn check_invitees(&self, host: Uuid, ids: &[String]) -> AppResult<Vec<Uuid>> {
-        ensure!(
-            ids.len() <= MAX_INVITES_PER_CALL,
-            invalid,
-            "TOO_MANY_USERS",
-            "invite at most {MAX_INVITES_PER_CALL} people at a time"
-        );
         let mut seen = HashSet::new();
         let ids: Vec<Uuid> = parse_ids(ids)?.into_iter().filter(|id| *id != host && seen.insert(*id)).collect();
         let friends: HashSet<Uuid> = graph::friend_ids(&self.core, host).await?.into_iter().collect();
@@ -770,7 +763,6 @@ impl School {
         let at = self.now();
         let room = self.hosted_room(room_id, user_id).await?;
         ensure_open(&room)?;
-        ensure!(!ids.is_empty(), invalid, "NO_USERS", "say who to invite");
         let invitees = self.check_invitees(user_id, ids).await?;
         core.cache.rate_limit(&format!("school:room-invite:{user_id}"), 60, StdDuration::from_secs(3600)).await?;
         let host = tokuly_identity::summary(core, user_id).await?;

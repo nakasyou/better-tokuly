@@ -42,6 +42,7 @@ impl Domain {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CommunityBoardService for Domain {
     async fn create_channel(
         &self,

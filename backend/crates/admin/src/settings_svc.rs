@@ -24,8 +24,6 @@ use crate::{
     staff::Staff,
 };
 
-/// Longest value accepted (a list of origins, a PEM key).
-const VALUE_MAX_CHARS: usize = 16 * 1024;
 const UPDATES_PER_MINUTE: u32 = 60;
 
 fn source_pb(source: Source) -> ServerSettingSource {
@@ -151,6 +149,7 @@ impl Admin {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ServerSettingsService for Admin {
     async fn list_server_settings(
         &self,
@@ -211,12 +210,6 @@ impl ServerSettingsService for Admin {
                     source.label()
                 );
             }
-            ensure!(
-                request.value.chars().count() <= VALUE_MAX_CHARS,
-                invalid,
-                "SETTING_TOO_LONG",
-                "values are at most {VALUE_MAX_CHARS} characters"
-            );
             let value = def.check_value(request.value).map_err(|e| AppError::invalid("SETTING_INVALID", e))?;
             // The domain's own rules, over the section as it would be: with
             // every console value it has, set-aside ones included.

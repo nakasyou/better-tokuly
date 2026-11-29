@@ -82,6 +82,9 @@ export default {
     clearHistoryHint:
       "Which articles you opened is forgotten as well, so nothing is marked as read",
     resetDone: "Recommendations reset!",
+    training: "Help improve recommendations",
+    trainingHint:
+      "Which articles you open and when go into training the recommendations, with nothing that says it was you. Turn it off any time and it stops from the next round.",
   },
   staff: {
     title: "News administration",

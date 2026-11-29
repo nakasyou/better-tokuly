@@ -588,6 +588,7 @@ impl Feed {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl RecapService for Feed {
     async fn get_recap(
         &self,

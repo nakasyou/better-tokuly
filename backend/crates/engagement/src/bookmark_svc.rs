@@ -19,6 +19,7 @@ impl Engagement {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl BookmarkService for Engagement {
     async fn add_bookmark(
         &self,

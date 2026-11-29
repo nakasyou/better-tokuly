@@ -22,6 +22,7 @@ fn source_not_ready() -> AppError {
     AppError::precondition("CLIP_SOURCE_NOT_READY", "this stream cannot be clipped right now")
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ClipService for Live {
     async fn create_clip(
         &self,

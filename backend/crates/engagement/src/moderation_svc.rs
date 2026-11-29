@@ -48,6 +48,7 @@ impl Engagement {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CommentModerationService for Engagement {
     async fn list_received_comments(
         &self,

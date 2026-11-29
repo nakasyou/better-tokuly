@@ -6,6 +6,7 @@ use tokuly_proto::chat::*;
 
 use crate::{Chat, conversation_svc::page_of};
 
+#[protovalidate_buffa::connect_impl]
 impl PovService for Chat {
     async fn request_pov(
         &self,
@@ -81,6 +82,7 @@ impl PovService for Chat {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CallService for Chat {
     async fn start_call(
         &self,

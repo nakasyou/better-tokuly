@@ -5,8 +5,10 @@ syntax = "proto3";
 // stories, chat attachments and live archives.
 package tokuly.media.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // Every RPC requires a signed-in caller.
 //
@@ -304,7 +306,10 @@ message GetAssetResponse {
 }
 
 message BatchGetAssetsRequest {
-  repeated string asset_ids = 1;
+  repeated string asset_ids = 1 [
+    (buf.validate.field).repeated.max_items = 100,
+    (tokuly.common.v1.reason) = "TOO_MANY_ASSETS"
+  ];
 }
 
 message BatchGetAssetsResponse {

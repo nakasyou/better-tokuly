@@ -292,7 +292,16 @@ fn walks(expr: &IdedExpr) -> usize {
         Expr::Call(call) => call.target.iter().map(|t| below(t)).chain(call.args.iter().map(below)).sum(),
         Expr::Select(select) => below(&select.operand),
         Expr::List(list) => list.elements.iter().map(below).sum(),
+        Expr::Map(map) => map.entries.iter().map(|entry| entry_walks(&entry.expr)).sum(),
+        Expr::Struct(message) => message.entries.iter().map(|entry| entry_walks(&entry.expr)).sum(),
         _ => 0,
+    }
+}
+
+fn entry_walks(entry: &EntryExpr) -> usize {
+    match entry {
+        EntryExpr::MapEntry(entry) => walks(&entry.key) + walks(&entry.value),
+        EntryExpr::StructField(field) => walks(&field.value),
     }
 }
 
@@ -396,6 +405,9 @@ fn the_guard_bounds_the_list_that_is_walked() {
     // A literal list is as long as the rule.
     assert_eq!(ok("[1, 2, 3].all(x, x > 0)"), Vec::<String>::new());
     assert_eq!(ok("this.columns.size() > 12 || {'a': this.columns.all(c, c != '')}['a']"), Vec::<String>::new());
+    let parsed = |e: &str| Parser::new().parse(e).unwrap();
+    assert_eq!(walks(&parsed("{'a': this.columns.all(c, c != ''), this.tags.exists(t, t == ''): 1}")), 2);
+    assert_eq!(walks(&parsed("test.v1.Fixture{tags: this.columns.filter(c, c != '')}")), 1);
 
     // Unguarded, guarded on another field (the Mac agent's case), guarded
     // above max_items, guarded only for what comes before, a list without a
@@ -413,6 +425,8 @@ fn the_guard_bounds_the_list_that_is_walked() {
         "{'a': true}[this.columns.filter(c, c != '').size() == 0 ? 'a' : 'b']".to_owned(),
         "test.v1.Fixture{tags: this.columns.filter(c, c != '')}.tags.size() == 0".to_owned(),
         "this.columns.size() > 12 || this.columns.all(this, this.tags.all(t, t != ''))".to_owned(),
+        // The `this` variable alone, with nothing else wrong.
+        "this.columns.size() > 12 || this.columns.all(this, this != '')".to_owned(),
     ];
     for expression in refused {
         let found = ok(&expression);

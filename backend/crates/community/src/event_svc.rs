@@ -26,6 +26,7 @@ impl Domain {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl CommunityEventService for Domain {
     async fn create_event(
         &self,

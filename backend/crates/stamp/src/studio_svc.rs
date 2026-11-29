@@ -22,7 +22,7 @@ use crate::{
     packs,
     stamps::{self, StampHome},
     stats,
-    validate::{self, MAX_PRICE, MAX_STAMPS_PER_PACK, MAX_STAMPS_PER_REQUEST, MIN_PAID_PRICE},
+    validate::{self, MAX_PRICE, MAX_STAMPS_PER_PACK, MIN_PAID_PRICE},
 };
 
 /// Whether somebody bought the pack, or has a purchase of it that is not
@@ -55,6 +55,7 @@ impl Stamp {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl StampStudioService for Stamp {
     async fn get_creator_profile(
         &self,
@@ -282,13 +283,6 @@ impl StampStudioService for Stamp {
         handle(async {
             let (viewer, user_id) = Viewer::signed_in(&ctx)?;
             let req = request.to_owned_message();
-            ensure!(!req.stamps.is_empty(), invalid, "STAMPS_REQUIRED", "no stamps to add");
-            ensure!(
-                req.stamps.len() <= MAX_STAMPS_PER_REQUEST,
-                invalid,
-                "TOO_MANY_STAMPS",
-                "add at most {MAX_STAMPS_PER_REQUEST} stamps at a time"
-            );
             let pack = self.managed_pack(&viewer, &req.pack_id).await?;
             self.core.cache.rate_limit(&format!("stamp-add:{user_id}"), 600, Duration::from_secs(3600)).await?;
 
@@ -411,12 +405,6 @@ impl StampStudioService for Stamp {
         handle(async {
             let (viewer, _) = Viewer::signed_in(&ctx)?;
             let pack = self.managed_pack(&viewer, request.pack_id).await?;
-            ensure!(
-                request.stamp_ids.len() <= MAX_STAMPS_PER_PACK,
-                invalid,
-                "ORDER_MISMATCH",
-                "too many stamps listed"
-            );
             let ordered_ids = request.stamp_ids.iter().map(|id| parse_id(id)).collect::<AppResult<Vec<Uuid>>>()?;
 
             let mut tx = self.core.db.begin().await?;

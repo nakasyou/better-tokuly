@@ -38,6 +38,7 @@ impl Admin {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AnnouncementService for Admin {
     async fn list_announcements(
         &self,

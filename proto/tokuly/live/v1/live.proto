@@ -44,8 +44,10 @@ syntax = "proto3";
 // live, so chat lines up with the archive.
 package tokuly.live.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/media/v1/media.proto";
 import "tokuly/video/v1/video.proto";
 
@@ -407,7 +409,10 @@ message GetStreamResponse {
 message ListChannelStreamsRequest {
   string channel_id = 1;
   // UNSPECIFIED = every status.
-  StreamStatus status = 2;
+  StreamStatus status = 2 [
+    (buf.validate.field).enum.defined_only = true,
+    (tokuly.common.v1.reason) = "STATUS_INVALID"
+  ];
   tokuly.common.v1.PageRequest page = 3;
 }
 
@@ -521,7 +526,10 @@ message ReportWatchingRequest {
   string stream_id = 1;
   // Stable per browser or app install; identifies anonymous viewers. Up to
   // 64 characters.
-  string client_id = 2;
+  string client_id = 2 [
+    (buf.validate.field).string.max_bytes = 64,
+    (tokuly.common.v1.reason) = "CLIENT_ID_INVALID"
+  ];
 }
 
 message ReportWatchingResponse {
@@ -722,6 +730,12 @@ message ListChatMessagesResponse {
 }
 
 message ListChatReplayRequest {
+  option (buf.validate.message).cel = {
+    id: "REPLAY_RANGE_INVALID"
+    message: "at most 10 minutes of a replay, from 0 on"
+    expression: "this.from_offset_ms >= 0 && this.to_offset_ms > this.from_offset_ms && this.to_offset_ms - this.from_offset_ms <= 600000"
+  };
+
   // One of the two: the stream, or its archive video (UUID or short ID).
   string stream_id = 1;
   string video_id = 2;

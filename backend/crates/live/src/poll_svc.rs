@@ -32,6 +32,7 @@ impl Live {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl LivePollService for Live {
     async fn create_poll(
         &self,

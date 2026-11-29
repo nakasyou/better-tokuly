@@ -16,9 +16,6 @@ use crate::{
     videos::{self, NewVideo, VideoRow, video_columns},
 };
 
-/// Most videos one `BatchGetVideos` call may ask for.
-const MAX_BATCH: usize = 100;
-
 fn video_not_found() -> AppError {
     AppError::not_found("VIDEO_NOT_FOUND", "video not found")
 }
@@ -66,6 +63,7 @@ impl Video {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl VideoService for Video {
     async fn create_video(
         &self,
@@ -332,12 +330,6 @@ impl VideoService for Video {
         request: ServiceRequest<'_, BatchGetVideosRequest>,
     ) -> ServiceResult<BatchGetVideosResponse> {
         handle(async {
-            ensure!(
-                request.video_ids.len() <= MAX_BATCH,
-                invalid,
-                "TOO_MANY_IDS",
-                "at most {MAX_BATCH} videos per request"
-            );
             let viewer = Viewer::load(&self.core, ctx.maybe_user_id()?).await?;
             // Malformed references name no video and are skipped like unknown ones.
             let references: Vec<Ref> = request.video_ids.iter().filter_map(|id| Ref::parse(id.trim()).ok()).collect();
@@ -388,7 +380,6 @@ impl VideoService for Video {
                 "" => None,
                 reference => Some(channels::require_owned_ref(&self.core, user_id, reference).await?.id),
             };
-            ensure!(request.status.as_known().is_some(), invalid, "STATUS_INVALID", "unknown video status");
             let page = Page::from_view(request.page.as_option(), 100);
             let before: Option<Uuid> = page.decode()?;
             let mut rows: Vec<VideoRow> = sqlx::query_as(concat!(

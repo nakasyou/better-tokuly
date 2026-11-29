@@ -27,8 +27,10 @@ syntax = "proto3";
 // Stories are for friends only: see StoryService.
 package tokuly.notes.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 import "tokuly/media/v1/media.proto";
 
 // ───────────────────────────── Notes ─────────────────────────────
@@ -617,7 +619,10 @@ message CreateNoteRequest {
   // minutes returns the note created the first time. A retry that arrives
   // while the first request is still running fails with REQUEST_IN_PROGRESS
   // (unavailable): try again shortly.
-  string idempotency_key = 9;
+  string idempotency_key = 9 [
+    (buf.validate.field).string.max_bytes = 64,
+    (tokuly.common.v1.reason) = "INVALID_IDEMPOTENCY_KEY"
+  ];
   // For CIRCLE: one of the caller's circles.
   string circle_id = 10;
   // For PRIVATE: the people a direct note is addressed to (1–20 user IDs;
@@ -679,7 +684,19 @@ message GetNoteResponse {
 }
 
 message BatchGetNotesRequest {
-  repeated string note_ids = 1;
+  repeated string note_ids = 1 [
+    (buf.validate.field).repeated = {
+      max_items: 100
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_NOTES",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message BatchGetNotesResponse {
@@ -714,7 +731,19 @@ message ListNoteQuotesResponse {
 }
 
 message RecordNoteViewsRequest {
-  repeated string note_ids = 1;
+  repeated string note_ids = 1 [
+    (buf.validate.field).repeated = {
+      max_items: 100
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_NOTES",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message RecordNoteViewsResponse {}
@@ -1206,7 +1235,19 @@ message ListListsContainingMeResponse {
 
 message AddListMembersRequest {
   string list_id = 1;
-  repeated string user_ids = 2;
+  repeated string user_ids = 2 [
+    (buf.validate.field).repeated = {
+      max_items: 50
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_MEMBERS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message AddListMembersResponse {
@@ -1215,7 +1256,19 @@ message AddListMembersResponse {
 
 message RemoveListMembersRequest {
   string list_id = 1;
-  repeated string user_ids = 2;
+  repeated string user_ids = 2 [
+    (buf.validate.field).repeated = {
+      max_items: 50
+      items: {
+        string: {uuid: true}
+      }
+    },
+    (tokuly.common.v1.reason) = "TOO_MANY_MEMBERS",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "string.uuid"
+      reason: "INVALID_ID"
+    }
+  ];
 }
 
 message RemoveListMembersResponse {
@@ -1313,7 +1366,10 @@ message AntennaInput {
   string name = 1;
   // At least one group, unless the source is LIST or USERS (then empty =
   // every note of those accounts).
-  repeated KeywordGroup keywords = 2;
+  repeated KeywordGroup keywords = 2 [
+    (buf.validate.field).repeated.max_items = 10,
+    (tokuly.common.v1.reason) = "INVALID_KEYWORDS"
+  ];
   repeated string exclude_words = 3;
   AntennaSource source = 4;
   // For LIST.
@@ -1769,7 +1825,10 @@ message GetMuteSettingsResponse {
 }
 
 message UpdateMutedWordsRequest {
-  repeated MutedWord words = 1;
+  repeated MutedWord words = 1 [
+    (buf.validate.field).repeated.max_items = 100,
+    (tokuly.common.v1.reason) = "TOO_MANY_MUTED_WORDS"
+  ];
 }
 
 message UpdateMutedWordsResponse {
@@ -1978,7 +2037,17 @@ message StoryItemInput {
 
 message CreateStoryRequest {
   string title = 1;
-  repeated StoryItemInput items = 2;
+  repeated StoryItemInput items = 2 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 10
+    },
+    (tokuly.common.v1.reason) = "STORY_EMPTY",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_ITEMS"
+    }
+  ];
   StoryAudience audience = 3;
   // For CLOSE_FRIENDS: the friends who may see the story (1–150, all of
   // them friends of the caller). Ignored otherwise.
@@ -1986,7 +2055,10 @@ message CreateStoryRequest {
   // Optional client-generated key (at most 64 characters): posting again
   // with the same key within 10 minutes returns the first story
   // (REQUEST_IN_PROGRESS while the first request is still running).
-  string idempotency_key = 5;
+  string idempotency_key = 5 [
+    (buf.validate.field).string.max_bytes = 64,
+    (tokuly.common.v1.reason) = "INVALID_IDEMPOTENCY_KEY"
+  ];
 }
 
 message CreateStoryResponse {

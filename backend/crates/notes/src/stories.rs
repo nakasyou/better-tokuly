@@ -28,13 +28,11 @@ use crate::{
     Notes, copy,
     events::{RemovalReason, STORY_CREATED, STORY_DELETED, StoryCreated, StoryDeleted},
     model::{STORY_COLUMNS, StoryRow, story_holder, to_json},
-    posting::MAX_IDEMPOTENCY_KEY_BYTES,
     text,
     visibility::{AUDIENCE_CLOSE_FRIENDS, AUDIENCE_FRIENDS, Viewer, not_hidden, sees_story},
 };
 
 pub const MAX_TITLE_CHARS: usize = 140;
-pub const MAX_ITEMS: usize = 10;
 pub const MAX_CAPTION_CHARS: usize = 200;
 /// Most friends a close-friends story can be shown to.
 pub const MAX_AUDIENCE: usize = 150;
@@ -212,13 +210,6 @@ impl Notes {
 
     /// Validates a story's items and resolves their uploads.
     async fn resolve_items(&self, owner: Uuid, items: &[(Uuid, String)]) -> AppResult<Vec<StoryItem>> {
-        ensure!(!items.is_empty(), invalid, "STORY_EMPTY", "a story needs at least one photo or video");
-        ensure!(
-            items.len() <= MAX_ITEMS,
-            invalid,
-            "TOO_MANY_ITEMS",
-            "a story has at most {MAX_ITEMS} photos and videos"
-        );
         let mut resolved = Vec::with_capacity(items.len());
         for (asset_id, caption) in items {
             let caption = text::clean(caption);
@@ -254,12 +245,6 @@ impl Notes {
         if idempotency_key.is_empty() {
             return self.create_story(owner, new_id(), input).await;
         }
-        ensure!(
-            idempotency_key.len() <= MAX_IDEMPOTENCY_KEY_BYTES,
-            invalid,
-            "INVALID_IDEMPOTENCY_KEY",
-            "the idempotency key is too long"
-        );
         let key = format!("notes:idem:story:{owner}:{idempotency_key}");
         let story_id = new_id();
         if !self.core.cache.set_nx(&key, &story_id.to_string(), IDEMPOTENCY_WINDOW).await? {

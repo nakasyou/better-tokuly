@@ -526,19 +526,8 @@ pub fn validate_bio(input: &str) -> AppResult<String> {
 }
 
 pub fn validate_email(input: &str) -> AppResult<String> {
-    let email = input.trim().to_ascii_lowercase();
-    let ok = email.len() <= 254
-        && email.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && local.len() <= 64
-                && domain.contains('.')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
-                && domain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-                && local.bytes().all(|b| b.is_ascii_graphic() && b != b'@')
-        });
-    ensure!(ok, invalid, "EMAIL_INVALID", "enter a valid email address");
-    Ok(email)
+    tokuly_core::mail::account_address(input)
+        .ok_or_else(|| AppError::invalid("EMAIL_INVALID", "enter a valid email address"))
 }
 
 /// A password nobody guesses first. Its length is the request's rule

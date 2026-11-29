@@ -81,6 +81,9 @@ export default {
     clearHistory: "読んだ履歴も消す",
     clearHistoryHint: "どの記事を開いたかの記録も消えて、既読マークがなくなるよ",
     resetDone: "おすすめをリセットしたよ！",
+    training: "おすすめの改善に協力する",
+    trainingHint:
+      "どの記事をいつ開いたかを、だれのものか分からない形でおすすめの学習に使うよ。いつでもオフにできて、オフにしたら次からは使われないよ！",
   },
   staff: {
     title: "ニュース管理",

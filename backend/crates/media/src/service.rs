@@ -16,8 +16,6 @@ use crate::{
     upload::NewUpload,
 };
 
-/// Assets returned by one `BatchGetAssets` call.
-const MAX_BATCH: usize = 100;
 /// Link previews one user may request per minute.
 const PREVIEWS_PER_MINUTE: u32 = 60;
 /// How often a watch stream re-reads the asset when no push arrives
@@ -40,6 +38,7 @@ fn is_settled(row: &AssetRow) -> bool {
     row.is_ready() || row.has_status(AssetStatus::ASSET_STATUS_FAILED)
 }
 
+#[protovalidate_buffa::connect_impl]
 impl MediaService for Media {
     async fn create_upload(
         &self,
@@ -125,12 +124,6 @@ impl MediaService for Media {
     ) -> ServiceResult<BatchGetAssetsResponse> {
         handle(async {
             let user_id = ctx.user_id()?;
-            ensure!(
-                request.asset_ids.len() <= MAX_BATCH,
-                invalid,
-                "TOO_MANY_ASSETS",
-                "at most {MAX_BATCH} assets per call"
-            );
             let ids = request.asset_ids.iter().map(|id| parse_id(id)).collect::<AppResult<Vec<Uuid>>>()?;
             let rows = assets::find_many(&self.core, &ids).await?;
             let assets = rows.iter().filter_map(|row| visible_to(row, user_id)).collect();

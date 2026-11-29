@@ -10,15 +10,16 @@ import { SwitchRow } from "#/components/ui/switch";
 import { cn } from "#/lib/cn";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
-import { newsClient, newsKeys, useNewsTags } from "./api";
+import { useMe } from "#/stores/session";
+import { newsClient, newsKeys, useNewsTags, useNewsTrainingConsent } from "./api";
 
 /** The strongest interest the API keeps (scores stay within ±20). */
 const MAX_SCORE = 20;
 
 /**
  * `/news/interests`: what the recommendations are made of — the tags the
- * reader leans towards and away from, what is common right now — and the
- * button that starts them over.
+ * reader leans towards and away from, what is common right now — the
+ * opt-in for training them, and the button that starts them over.
  */
 export function InterestsScreen() {
   const { t } = useTranslation("news");
@@ -38,6 +39,7 @@ export function InterestsScreen() {
   const interests = tags.data?.interests ?? [];
   const avoided = tags.data?.avoided ?? [];
   const popular = tags.data?.popular ?? [];
+  const signedIn = useMe() !== null;
 
   return (
     <Page title={t("interests.title")} back="/news">
@@ -103,6 +105,7 @@ export function InterestsScreen() {
               </ul>
             </section>
           )}
+          {signedIn && <TrainingConsent />}
           <section className="rounded-card bg-surface p-4">
             <h2 className="font-black">{t("interests.resetTitle")}</h2>
             <p className="mt-0.5 mb-3 text-sm leading-relaxed text-ink-soft">
@@ -136,6 +139,32 @@ export function InterestsScreen() {
         />
       </ConfirmDialog>
     </Page>
+  );
+}
+
+/** Letting the reader's clicks train the recommendations: off until turned on, never shown to minors. */
+function TrainingConsent() {
+  const { t } = useTranslation("news");
+  const queryClient = useQueryClient();
+  const consent = useNewsTrainingConsent();
+  const change = useMutation({
+    mutationFn: (enabled: boolean) => newsClient().setNewsTrainingConsent({ enabled }),
+    onSuccess: (response) => queryClient.setQueryData(newsKeys.training, response.consent ?? null),
+    onError: (error) => toast.error(errorMessage(error, { namespace: "news" })),
+  });
+  if (!consent.data?.available) return null;
+  return (
+    <section className="rounded-card bg-surface p-1">
+      <SwitchRow
+        label={t("interests.training")}
+        hint={t("interests.trainingHint")}
+        checked={
+          change.isPending ? (change.variables ?? consent.data.enabled) : consent.data.enabled
+        }
+        onChange={(enabled) => change.mutate(enabled)}
+        disabled={change.isPending}
+      />
+    </section>
   );
 }
 

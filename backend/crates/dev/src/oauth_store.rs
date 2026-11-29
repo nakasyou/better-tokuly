@@ -80,6 +80,8 @@ fn member(record: &[u8], name: &str) -> Option<String> {
 /// Rows one sweep statement removes at a time, so that a large backlog never
 /// holds one long lock.
 const SWEEP_BATCH: i64 = 1000;
+/// The index that holds one consent record per application and person (migration 2405).
+const ONE_CONSENT_PER_PAIR: &str = "dev_oauth_consents_one_per_pair";
 
 #[derive(Clone)]
 pub struct OAuthStore {
@@ -383,10 +385,12 @@ impl OAuthStore {
     }
 
     /// Writes a consent record under its ID, keeping Tokuly's columns of a
-    /// record that is widened.
-    async fn write_consent(&self, tx: &mut PgConnection, record: &ConsentRecord) -> Result<(), StorageError> {
+    /// record that is widened. `false` when the pair holds another record
+    /// (`dev_oauth_consents_one_per_pair`): nothing is written, and `tx` is
+    /// done for.
+    async fn write_consent(&self, tx: &mut PgConnection, record: &ConsentRecord) -> Result<bool, StorageError> {
         let json = serde_json::to_value(record).map_err(|_| StorageError::new("consent: cannot encode"))?;
-        sqlx::query(
+        let written = sqlx::query(
             "INSERT INTO dev_oauth_consents (consent_id, client_id, subject, granted_at_ns, record) VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT (consent_id) DO UPDATE SET
                  client_id = EXCLUDED.client_id, subject = EXCLUDED.subject,
@@ -398,9 +402,12 @@ impl OAuthStore {
         .bind(nanos(record.granted_at))
         .bind(json)
         .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-        Ok(())
+        .await;
+        match written {
+            Ok(_) => Ok(true),
+            Err(sqlx::Error::Database(e)) if e.constraint() == Some(ONE_CONSENT_PER_PAIR) => Ok(false),
+            Err(e) => Err(db(e)),
+        }
     }
 
     /// The live consent of a pair: the latest granted.
@@ -833,7 +840,9 @@ impl Storage for OAuthStore {
 
     async fn put_consent(&self, record: ConsentRecord) -> Result<(), StorageError> {
         let mut tx = self.begin().await?;
-        self.write_consent(&mut tx, &record).await?;
+        if !self.write_consent(&mut tx, &record).await? {
+            return Err(StorageError::new("consent: the pair holds another record"));
+        }
         tx.commit().await.map_err(db)
     }
 
@@ -850,7 +859,12 @@ impl Storage for OAuthStore {
         if live.as_ref() != expected {
             return Ok(false);
         }
-        self.write_consent(&mut tx, &updated).await?;
+        // Under the lock nobody else creates the pair's record; should a
+        // writer that does not take it (`put_consent`) have done so since
+        // the read, the comparison is lost like any other.
+        if !self.write_consent(&mut tx, &updated).await? {
+            return Ok(false);
+        }
         tx.commit().await.map_err(db)?;
         Ok(true)
     }

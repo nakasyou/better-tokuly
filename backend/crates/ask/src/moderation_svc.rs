@@ -146,6 +146,7 @@ impl Ask {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AskModerationService for Ask {
     async fn inspect_question(
         &self,

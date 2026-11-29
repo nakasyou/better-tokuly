@@ -262,6 +262,7 @@ impl Feed {
             "DELETE FROM news_clicks WHERE user_id = $1",
             "DELETE FROM news_feedback WHERE user_id = $1",
             "DELETE FROM news_tag_affinity WHERE user_id = $1",
+            "DELETE FROM news_training_opt_ins WHERE user_id = $1",
             "DELETE FROM feed_recap_notices WHERE user_id = $1",
         ] {
             sqlx::query(statement).bind(user_id).execute(&mut *tx).await?;
@@ -449,6 +450,12 @@ impl DataExporter for FeedExporter {
             user_id,
         )
         .await?;
+        let news_training_opt_in = json(
+            core,
+            "SELECT COALESCE((SELECT to_jsonb(opted_in_at) FROM news_training_opt_ins WHERE user_id = $1), 'null'::jsonb)",
+            user_id,
+        )
+        .await?;
         let recap_notices = json(core, "SELECT COALESCE(jsonb_agg(period_start ORDER BY period_start), '[]'::jsonb) FROM feed_recap_notices WHERE user_id = $1", user_id).await?;
         Ok(serde_json::json!({
             "activities": activities,
@@ -457,6 +464,7 @@ impl DataExporter for FeedExporter {
             "news_clicks": news_clicks,
             "news_feedback": news_feedback,
             "news_interests": news_interests,
+            "news_training_opted_in_at": news_training_opt_in,
             "recap_notices": recap_notices,
         }))
     }

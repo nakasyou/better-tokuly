@@ -26,10 +26,6 @@ use crate::{
 };
 
 const MAX_PAGE_SIZE: i64 = 100;
-/// People handed to a mini app at once (the bridge's `pickFriends` limit and the caller).
-const MAX_PEOPLE: usize = 21;
-/// Friends the picker asks about at once.
-const MAX_CHECKED: usize = 200;
 const MAX_URL_LEN: usize = 2000;
 /// Mini apps on one page of the store; each is checked to be usable on its own.
 const MAX_STORE_PAGE_SIZE: i64 = 30;
@@ -311,6 +307,7 @@ impl Dev {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl MiniAppService for Dev {
     async fn list_mini_app_scopes(
         &self,
@@ -575,12 +572,6 @@ impl MiniAppService for Dev {
         handle(async {
             let user_id = ctx.require_session()?.user_id;
             let req = request.to_owned_message();
-            ensure!(
-                (1..=MAX_PEOPLE).contains(&req.user_ids.len()),
-                invalid,
-                "TOO_MANY_PEOPLE",
-                "hand 1-{MAX_PEOPLE} people over at once"
-            );
             let people = parse_ids(&req.user_ids)?;
             self.core.cache.rate_limit(&format!("dev-mini-app-people:{user_id}"), 60, Duration::from_secs(60)).await?;
             let (_, approved) = self.openable_mini_app(&req.app_id).await?;
@@ -640,7 +631,6 @@ impl MiniAppService for Dev {
         handle(async {
             let user_id = ctx.require_session()?.user_id;
             let req = request.to_owned_message();
-            ensure!(req.user_ids.len() <= MAX_CHECKED, invalid, "TOO_MANY_PEOPLE", "ask about at most {MAX_CHECKED}");
             let people = parse_ids(&req.user_ids)?;
             self.core.cache.rate_limit(&format!("dev-mini-app-check:{user_id}"), 120, Duration::from_secs(60)).await?;
             // Only about friends: anyone else is not in the picker, and is not answered for.
@@ -654,6 +644,7 @@ impl MiniAppService for Dev {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl MiniAppReviewService for Dev {
     async fn list_mini_app_reviews(
         &self,

@@ -19,7 +19,6 @@ use crate::{
 };
 
 const MAX_PAGE_SIZE: i64 = 100;
-const MAX_REDIRECT_URIS: usize = 10;
 const MAX_URL_LEN: usize = 2000;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -197,13 +196,6 @@ impl AppFields {
     ) -> AppResult<Self> {
         let name = clean_name(name, 60, "APP_NAME_INVALID", "the application name")?;
         let description = clean_text(description, 500, "DESCRIPTION_TOO_LONG", "the description")?;
-        ensure!(!redirect_uris.is_empty(), invalid, "REDIRECT_URI_REQUIRED", "register at least one redirect URI");
-        ensure!(
-            redirect_uris.len() <= MAX_REDIRECT_URIS,
-            invalid,
-            "TOO_MANY_REDIRECT_URIS",
-            "at most {MAX_REDIRECT_URIS} redirect URIs"
-        );
         for uri in redirect_uris {
             check_redirect_uri(uri, confidential)?;
         }
@@ -276,6 +268,7 @@ impl Dev {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AppService for Dev {
     async fn create_app(
         &self,

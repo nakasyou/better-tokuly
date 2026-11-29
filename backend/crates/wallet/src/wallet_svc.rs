@@ -14,6 +14,7 @@ use crate::{
 /// Largest page of any wallet list.
 pub(crate) const MAX_PAGE: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl WalletService for Wallet {
     async fn get_balance(
         &self,

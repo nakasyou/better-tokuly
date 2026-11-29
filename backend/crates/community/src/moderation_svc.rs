@@ -9,6 +9,7 @@ use crate::{
     validate,
 };
 
+#[protovalidate_buffa::connect_impl]
 impl CommunityModerationService for Domain {
     async fn remove_member(
         &self,

@@ -338,6 +338,7 @@ fn token_created_notice(user_id: Uuid, token: &TokenRow) -> NotificationRequest 
     .data(serde_json::json!({ "token_id": token.id, "scopes": token.scopes }))
 }
 
+#[protovalidate_buffa::connect_impl]
 impl TokenService for Dev {
     async fn list_scopes(
         &self,

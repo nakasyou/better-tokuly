@@ -27,6 +27,7 @@ impl Stamp {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl StampStoreService for Stamp {
     async fn get_store_home(
         &self,

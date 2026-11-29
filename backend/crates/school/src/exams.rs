@@ -414,6 +414,7 @@ impl School {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ExamService for School {
     async fn list_exams(
         &self,

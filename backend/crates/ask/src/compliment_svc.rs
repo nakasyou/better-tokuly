@@ -3,8 +3,9 @@ use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
 use tokuly_core::prelude::*;
 use tokuly_proto::ask::*;
 
-use crate::{Ask, box_svc::MAX_IDS, questions::MAX_PAGE};
+use crate::{Ask, questions::MAX_PAGE};
 
+#[protovalidate_buffa::connect_impl]
 impl ComplimentService for Ask {
     async fn get_round(
         &self,
@@ -83,7 +84,6 @@ impl ComplimentService for Ask {
     ) -> ServiceResult<MarkFlamesSeenResponse> {
         handle(async {
             let receiver = ctx.user_id()?;
-            ensure!(request.flame_ids.len() <= MAX_IDS, invalid, "TOO_MANY_IDS", "at most {MAX_IDS} flames per call");
             let ids = request.flame_ids.iter().map(|id| parse_id(id)).collect::<AppResult<Vec<Uuid>>>()?;
             ok(MarkFlamesSeenResponse {
                 unseen: self.mark_seen(receiver, &ids, request.all).await?,

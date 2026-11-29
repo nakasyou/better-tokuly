@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { media, notes, social } from "@tokuly/api";
+import { maxItems, media, notes, social } from "@tokuly/api";
 import { friendQueries } from "@tokuly/core/friends";
 import { Check, GripVertical, ImagePlus, Search } from "lucide-react";
 import { useRef, useState } from "react";
@@ -23,7 +23,7 @@ const friendClient = () => api().service(social.FriendService);
 
 const TITLE_MAX = 140;
 const CAPTION_MAX = 200;
-const MAX_ITEMS = 10;
+const MAX_ITEMS = maxItems(notes.CreateStoryRequestSchema, "items") ?? Infinity;
 /** A close-friends story can be shown to at most this many friends. */
 const MAX_AUDIENCE = 150;
 

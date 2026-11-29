@@ -23,6 +23,7 @@ const REDRIVE_LIMIT: usize = 1_000;
 /// A consumer name is short; a longer prefix matches nothing.
 const MAX_PREFIX_CHARS: usize = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl SystemService for Admin {
     async fn get_server_stats(
         &self,

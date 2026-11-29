@@ -151,6 +151,7 @@ impl Quest {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl LeaderboardService for Quest {
     async fn list_leaderboards(
         &self,

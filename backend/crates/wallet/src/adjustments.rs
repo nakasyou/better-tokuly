@@ -75,12 +75,6 @@ pub(crate) fn validate_adjustment(
         "REASON_TOO_LONG",
         "the reason is at most {MAX_REASON_CHARS} characters"
     );
-    ensure!(
-        idempotency_key.len() <= 200,
-        invalid,
-        "IDEMPOTENCY_KEY_INVALID",
-        "an idempotency key is at most 200 characters"
-    );
     Ok(AdjustmentInput {
         user_id,
         account,
@@ -285,7 +279,6 @@ mod tests {
             ("AMOUNT_INVALID", validate_adjustment(&user, COINS, i64::MIN, "r", "")),
             ("REASON_REQUIRED", validate_adjustment(&user, COINS, 5, "   ", "")),
             ("REASON_TOO_LONG", validate_adjustment(&user, COINS, 5, &"x".repeat(MAX_REASON_CHARS + 1), "")),
-            ("IDEMPOTENCY_KEY_INVALID", validate_adjustment(&user, COINS, 5, "r", &"k".repeat(201))),
         ];
         for (reason, result) in cases {
             assert_eq!(result.unwrap_err().reason, reason);

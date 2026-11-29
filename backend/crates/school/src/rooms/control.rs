@@ -26,12 +26,6 @@ impl School {
         action: TimerAction,
     ) -> AppResult<TimerSnapshot> {
         let at = self.now();
-        ensure!(
-            action != TimerAction::TIMER_ACTION_UNSPECIFIED,
-            invalid,
-            "TIMER_ACTION_REQUIRED",
-            "say what to do with the timer"
-        );
         self.hosted_room(room_id, user_id).await?;
         self.core.cache.rate_limit(&format!("school:room-timer:{user_id}"), 60, StdDuration::from_secs(60)).await?;
 
@@ -102,7 +96,6 @@ impl School {
     ) -> AppResult<()> {
         let core = &self.core;
         let at = self.now();
-        ensure!(reaction != RoomReaction::ROOM_REACTION_UNSPECIFIED, invalid, "REACTION_REQUIRED", "choose a reaction");
         let room_id: Option<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT room_id FROM school_study_sessions WHERE user_id = $1 AND state <> {ENDED} AND room_id IS NOT NULL AND {believed} >= $2",
             believed = BELIEVED_UNTIL

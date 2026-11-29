@@ -52,8 +52,6 @@ const MAX_POSTS_PER_DAY: u32 = 1000;
 const VISIBILITY_CHANGES_PER_MINUTE: u32 = 30;
 /// Notes one profile shows pinned.
 pub const MAX_PINNED: i64 = 5;
-/// Longest idempotency key accepted.
-pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 64;
 /// How long a retried request finds the note it created the first time.
 const IDEMPOTENCY_WINDOW: Duration = Duration::from_secs(600);
 
@@ -503,12 +501,6 @@ impl Notes {
         if idempotency_key.is_empty() {
             return self.create_note(author, input).await;
         }
-        ensure!(
-            idempotency_key.len() <= MAX_IDEMPOTENCY_KEY_BYTES,
-            invalid,
-            "INVALID_IDEMPOTENCY_KEY",
-            "the idempotency key is too long"
-        );
         let key = format!("notes:idem:note:{author}:{idempotency_key}");
         let note_id = new_id();
         if !self.core.cache.set_nx(&key, &note_id.to_string(), IDEMPOTENCY_WINDOW).await? {

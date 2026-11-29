@@ -18,6 +18,7 @@ use crate::{
 /// Moderation log entries included with `GetUser`.
 const RECENT_ACTIONS: i64 = 10;
 
+#[protovalidate_buffa::connect_impl]
 impl UserAdminService for Admin {
     async fn search_users(
         &self,

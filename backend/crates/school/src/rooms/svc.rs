@@ -20,6 +20,7 @@ impl School {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl StudyRoomService for School {
     async fn create_study_room(
         &self,

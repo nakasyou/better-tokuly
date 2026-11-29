@@ -54,6 +54,7 @@ impl Video {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl VideoFeedService for Video {
     async fn get_home_feed(
         &self,

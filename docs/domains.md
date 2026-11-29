@@ -293,6 +293,9 @@ Generic over `SubjectRef` (uses `core.subjects`).
 - News: RSS/Atom sources fetched on a schedule, tagged, ranked per user from
   click history with a share of random picks (flagged as such); click
   tracking; plus product announcements (the update log).
+- Training data for the recommender: readers may let their clicks be used
+  (off by default, adults only); `tokuly news-training-export --out <dir>`
+  writes theirs as an IDEA dataset under names made for that export.
 - Yearly/monthly recap numbers.
 
 ## search — 検索

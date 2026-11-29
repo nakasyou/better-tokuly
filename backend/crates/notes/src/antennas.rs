@@ -67,7 +67,6 @@ use crate::{
 /// Antennas one person may have.
 pub const MAX_ANTENNAS: i64 = 5;
 pub const MAX_NAME_CHARS: usize = 30;
-pub const MAX_GROUPS: usize = 10;
 pub const MAX_WORDS_PER_GROUP: usize = 5;
 pub const MAX_EXCLUDE_WORDS: usize = 10;
 /// Longest keyword, in characters.
@@ -188,7 +187,6 @@ impl AntennaSpec {
             "INVALID_NAME",
             "an antenna name is 1–{MAX_NAME_CHARS} characters"
         );
-        ensure!(input.keywords.len() <= MAX_GROUPS, invalid, "INVALID_KEYWORDS", "at most {MAX_GROUPS} keyword groups");
         let mut keywords: Vec<Vec<String>> = Vec::new();
         for group in &input.keywords {
             let group = words(&group.words, MAX_WORDS_PER_GROUP, MIN_KEYWORD_CHARS)?;
@@ -1010,10 +1008,6 @@ mod tests {
         assert_eq!(reason(input(|input| input.name = " ".into())), "INVALID_NAME");
         assert_eq!(reason(input(|input| input.name = "あ".repeat(31))), "INVALID_NAME");
         assert_eq!(reason(input(|input| input.keywords.clear())), "INVALID_KEYWORDS");
-        assert_eq!(
-            reason(input(|input| input.keywords = vec![KeywordGroup::default(); MAX_GROUPS + 1])),
-            "INVALID_KEYWORDS"
-        );
         assert_eq!(
             reason(input(|input| input.keywords[0].words = (0..6).map(|i| i.to_string()).collect())),
             "INVALID_KEYWORDS"

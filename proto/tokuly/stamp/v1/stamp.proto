@@ -32,8 +32,10 @@ syntax = "proto3";
 // field accepts either. Stamp IDs are UUIDs.
 package tokuly.stamp.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // ───────────────────────────── Shared messages ─────────────────────────────
 
@@ -439,7 +441,10 @@ message UninstallPackResponse {}
 
 message ReorderInstalledPacksRequest {
   // Pack UUIDs (not short IDs).
-  repeated string pack_ids = 1;
+  repeated string pack_ids = 1 [
+    (buf.validate.field).repeated.max_items = 300,
+    (tokuly.common.v1.reason) = "ORDER_MISMATCH"
+  ];
 }
 
 message ReorderInstalledPacksResponse {}
@@ -784,7 +789,17 @@ message NewStamp {
 
 message AddStampsRequest {
   string pack_id = 1;
-  repeated NewStamp stamps = 2;
+  repeated NewStamp stamps = 2 [
+    (buf.validate.field).repeated = {
+      min_items: 1
+      max_items: 30
+    },
+    (tokuly.common.v1.reason) = "STAMPS_REQUIRED",
+    (tokuly.common.v1.rule_reasons) = {
+      rule: "repeated.max_items"
+      reason: "TOO_MANY_STAMPS"
+    }
+  ];
 }
 
 message AddStampsResponse {
@@ -814,7 +829,10 @@ message RemoveStampResponse {
 message ReorderStampsRequest {
   string pack_id = 1;
   // Every stamp of the pack, in the new order.
-  repeated string stamp_ids = 2;
+  repeated string stamp_ids = 2 [
+    (buf.validate.field).repeated.max_items = 120,
+    (tokuly.common.v1.reason) = "ORDER_MISMATCH"
+  ];
 }
 
 message ReorderStampsResponse {

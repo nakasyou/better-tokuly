@@ -11,6 +11,7 @@ fn spec(input: Option<&AntennaInput>) -> AppResult<AntennaSpec> {
     AntennaSpec::parse(&input.cloned().unwrap_or_default())
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AntennaService for Notes {
     async fn create_antenna(
         &self,

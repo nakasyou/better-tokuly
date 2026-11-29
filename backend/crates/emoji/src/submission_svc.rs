@@ -100,6 +100,7 @@ impl Emoji {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl EmojiSubmissionService for Emoji {
     async fn get_submitter_profile(
         &self,

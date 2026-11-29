@@ -134,7 +134,12 @@ function ChangeEmailDialog({
       <form onSubmit={submit} className="flex flex-col gap-4">
         <TextField
           label={t("settings:account.email.newEmail")}
-          type="email"
+          // Text with the e-mail keyboard: the browser's own check of `type="email"` refuses
+          // addresses the server takes (quoted local parts); the server's answer says what is wrong.
+          type="text"
+          inputMode="email"
+          autoCapitalize="none"
+          spellCheck={false}
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           error={error?.field === "email" ? error.message : undefined}

@@ -120,6 +120,7 @@ impl Video {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl ChannelService for Video {
     async fn create_channel(
         &self,
@@ -377,7 +378,6 @@ impl ChannelService for Video {
                 Some(known) => known as i32,
                 None => bail!(invalid, "SORT_INVALID", "unknown sort order"),
             };
-            ensure!(request.origin.as_known().is_some(), invalid, "ORIGIN_INVALID", "unknown video origin");
             let page = Page::from_view(request.page.as_option(), 100);
             let after: Option<VideoCursor> = page.decode()?;
             let mut rows = self

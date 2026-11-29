@@ -22,6 +22,7 @@ futures.workspace = true
 async-trait.workspace = true
 connectrpc.workspace = true
 buffa.workspace = true
+protovalidate-buffa.workspace = true
 sqlx.workspace = true
 redis.workspace = true
 serde.workspace = true
@@ -54,6 +55,7 @@ ego-tree.workspace = true
 tokuly-proto = { workspace = true, features = ["social"] }
 tokuly-testkit.workspace = true
 axum.workspace = true
+tempfile.workspace = true
 # Only for the payload structs of the events feed follows (tests build them
 # from the producers' own types, so a renamed field fails a test).
 tokuly-notes.workspace = true

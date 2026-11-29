@@ -21,9 +21,6 @@ use crate::{
     videos::{self, VideoRow},
 };
 
-/// Friends one `InviteToParty` call may name.
-const MAX_INVITES: usize = 20;
-
 fn not_host() -> AppError {
     AppError::denied("NOT_PARTY_HOST", "only the host can do this")
 }
@@ -151,6 +148,7 @@ impl Video {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl WatchPartyService for Video {
     async fn create_party(
         &self,
@@ -768,12 +766,6 @@ impl WatchPartyService for Video {
             let user_id = ctx.user_id()?;
             let viewer = Viewer::load(core, Some(user_id)).await?;
             let (row, _seat) = self.party_seat(request.party_id, &Caller::User(user_id)).await?;
-            ensure!(
-                request.user_ids.len() <= MAX_INVITES,
-                invalid,
-                "TOO_MANY_INVITES",
-                "invite at most {MAX_INVITES} friends at a time"
-            );
             let mut invited: Vec<Uuid> = request.user_ids.iter().map(|id| parse_id(id)).collect::<AppResult<_>>()?;
             invited.sort_unstable();
             invited.dedup();

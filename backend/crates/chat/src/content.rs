@@ -9,8 +9,6 @@ pub const MAX_TEXT_CHARS: usize = 4000;
 pub const MAX_ATTACHMENTS: usize = 10;
 /// Longest group name, in characters.
 pub const MAX_GROUP_NAME_CHARS: usize = 50;
-/// Longest idempotency key.
-pub const MAX_CLIENT_ID_LEN: usize = 64;
 /// Members one message can mention by name.
 pub const MAX_MENTIONS: usize = 50;
 /// Longest search query, in characters.
@@ -38,17 +36,6 @@ pub fn normalize_text(input: &str) -> AppResult<String> {
         "a message can be at most {MAX_TEXT_CHARS} characters"
     );
     Ok(text.to_owned())
-}
-
-/// Validates the idempotency key a client sends with a message.
-pub fn validate_client_id(client_id: &str, max_len: usize) -> AppResult<()> {
-    ensure!(
-        !client_id.is_empty() && client_id.len() <= max_len && !client_id.chars().any(char::is_control),
-        invalid,
-        "CLIENT_ID_INVALID",
-        "client_id must be 1-{max_len} characters"
-    );
-    Ok(())
 }
 
 pub fn validate_group_name(input: &str) -> AppResult<String> {
@@ -188,10 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn client_ids_and_group_names_are_validated() {
-        assert!(validate_client_id("3f0c8a", 64).is_ok());
-        assert_eq!(validate_client_id("", 64).unwrap_err().reason, "CLIENT_ID_INVALID");
-        assert_eq!(validate_client_id(&"x".repeat(65), 64).unwrap_err().reason, "CLIENT_ID_INVALID");
+    fn group_names_are_validated() {
         assert_eq!(validate_group_name("  放課後メンバー ").unwrap(), "放課後メンバー");
         assert_eq!(validate_group_name("   ").unwrap_err().reason, "GROUP_NAME_INVALID");
         assert_eq!(validate_group_name(&"あ".repeat(51)).unwrap_err().reason, "GROUP_NAME_INVALID");

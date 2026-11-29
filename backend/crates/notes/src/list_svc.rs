@@ -9,6 +9,7 @@ use crate::{
     timelines::MAX_PAGE,
 };
 
+#[protovalidate_buffa::connect_impl]
 impl NoteListService for Notes {
     async fn create_list(
         &self,

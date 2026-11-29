@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { chat } from "@tokuly/api";
+import { chat, maxItems } from "@tokuly/api";
 import { CornerUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -12,7 +12,7 @@ import { storeCreated } from "./messages";
 import { type Target, TargetPicker, useResolveTargets } from "./target-picker";
 
 /** A forward reaches at most this many conversations. */
-const MAX_TARGETS = 10;
+const MAX_TARGETS = maxItems(chat.ForwardMessagesRequestSchema, "conversationIds") ?? Infinity;
 
 /** "Forward": copies a message into the conversations picked here. */
 export function ForwardDialog({

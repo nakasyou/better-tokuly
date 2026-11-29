@@ -29,8 +29,10 @@ syntax = "proto3";
 // GetSpacesConfig tells clients in advance.
 package tokuly.spaces.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "tokuly/common/v1/common.proto";
+import "tokuly/common/v1/options.proto";
 
 // Audio rooms with a stage and an audience.
 //
@@ -753,7 +755,10 @@ message SendReactionRequest {
   // `SpaceReaction.nonce` so the sender's client can tell its own burst
   // from the others. Everyone following the room sees it, so pick a fresh
   // random value for every burst.
-  string nonce = 3;
+  string nonce = 3 [
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{0,64}$",
+    (tokuly.common.v1.reason) = "INVALID_NONCE"
+  ];
 }
 
 message SendReactionResponse {}

@@ -12,6 +12,7 @@ use crate::{
     polls, streams,
 };
 
+#[protovalidate_buffa::connect_impl]
 impl OverlayService for Live {
     async fn list_overlay_presets(
         &self,

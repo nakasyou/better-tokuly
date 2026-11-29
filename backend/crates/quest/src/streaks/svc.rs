@@ -11,6 +11,7 @@ use crate::{Quest, clock};
 /// Largest page of streaks.
 const MAX_PAGE: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl StreakService for Quest {
     async fn list_streaks(
         &self,

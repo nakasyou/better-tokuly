@@ -13,6 +13,7 @@ use crate::Chat;
 const OWN_KEYS_PER_HOUR: u32 = 10;
 const MAX_MODEL_CHARS: usize = 200;
 
+#[protovalidate_buffa::connect_impl]
 impl AssistService for Chat {
     async fn rewrite_draft(
         &self,
@@ -199,6 +200,7 @@ impl AssistService for Chat {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl AssistAdminService for Chat {
     async fn get_assist_instance(
         &self,

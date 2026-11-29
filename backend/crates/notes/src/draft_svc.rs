@@ -6,6 +6,7 @@ use tokuly_proto::notes::*;
 
 use crate::{Notes, timelines::MAX_PAGE};
 
+#[protovalidate_buffa::connect_impl]
 impl NoteDraftService for Notes {
     async fn save_draft(
         &self,
@@ -80,6 +81,7 @@ impl NoteDraftService for Notes {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl NoteMuteService for Notes {
     async fn get_mute_settings(
         &self,

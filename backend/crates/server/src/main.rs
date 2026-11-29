@@ -84,6 +84,18 @@ enum Command {
         #[command(subcommand)]
         action: SessionsAction,
     },
+    /// Write what readers let the news recommender train on (their consent,
+    /// adults only, the clicks since they said yes) to a new directory, as
+    /// `articles.json` and `interactions.json` in the IDEA dataset shape that
+    /// `tools/news-recommender` reads. Prints how much went in.
+    NewsTrainingExport {
+        /// The directory to create; refused when it exists.
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// How many days of clicks to take.
+        #[arg(long, default_value_t = tokuly_feed::news::training::DEFAULT_EXPORT_DAYS)]
+        days: u32,
+    },
     /// Settings files: `example` prints every setting with its default (the
     /// source of `tokuly.example.toml`); `show` prints what the command line,
     /// the environment and `tokuly.toml` set (console values not included).
@@ -265,7 +277,8 @@ async fn main() -> anyhow::Result<()> {
         Command::PromoteAdmin { .. }
         | Command::DeadLetters { .. }
         | Command::Rekey { .. }
-        | Command::Sessions { .. } => "tokuly-admin",
+        | Command::Sessions { .. }
+        | Command::NewsTrainingExport { .. } => "tokuly-admin",
         Command::Healthcheck { .. } | Command::Config { .. } | Command::Demo(_) => unreachable!("handled above"),
     };
     let _telemetry = telemetry::init(&cli.core, service);
@@ -337,6 +350,16 @@ async fn main() -> anyhow::Result<()> {
             rekey(&core).await?
         }
         Command::Sessions { action: SessionsAction::RevokeAll } => revoke_all(&core, &domains).await?,
+        Command::NewsTrainingExport { out, days } => {
+            let set = domains.feed.export_news_training(&out, days).await?;
+            println!(
+                "{}: {} readers, {} interactions, {} articles",
+                out.display(),
+                set.readers,
+                set.interactions.len(),
+                set.articles.len()
+            );
+        }
         Command::Api => app::serve_api(core, domains, cli.api).await?,
         Command::Realtime => domains.gateway.run().await?,
         Command::Worker => {
@@ -374,21 +397,29 @@ const SEALED: &[&[tokuly_core::rekey::Sealed]] = &[
 ];
 
 async fn rekey(core: &Core) -> anyhow::Result<()> {
-    let mut unopened = 0;
+    let (mut unopened, mut kept) = (0, 0);
     for column in SEALED.iter().copied().flatten() {
         let done = tokuly_core::rekey::rekey(&core.db, &core.keys, column).await?;
         println!(
-            "{}.{}: {} sealed again, {} open with neither secret",
-            column.table, column.column, done.resealed, done.unopened
+            "{}.{}: {} sealed again, {} open with neither secret, {} kept under the previous one",
+            column.table, column.column, done.resealed, done.unopened, done.kept
         );
         unopened += done.unopened;
+        kept += done.kept;
     }
     if unopened > 0 {
         println!("values that open with neither secret were sealed under another one; they stay unreadable");
     }
-    println!(
-        "done: TOKULY_SECRET_PREVIOUS can go once the tokens made before the change no longer matter (docs/configuration.md)"
-    );
+    if kept > 0 {
+        println!(
+            "{kept} values still need TOKULY_SECRET_PREVIOUS (their credential could not be read, or its new keyed \
+             hash is taken): do not remove it yet; run `tokuly rekey` again later, or wait until they have expired"
+        );
+    } else {
+        println!(
+            "done: TOKULY_SECRET_PREVIOUS can go once the tokens made before the change no longer matter (docs/configuration.md)"
+        );
+    }
     Ok(())
 }
 

@@ -296,14 +296,12 @@ pub fn validate_long_bio(input: &str) -> AppResult<String> {
 }
 
 pub fn validate_theme(theme: &ProfileTheme) -> AppResult<ProfileTheme> {
-    let color = theme.color.trim().to_ascii_lowercase();
-    ensure!(
-        color.is_empty()
-            || (color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())),
-        invalid,
-        "THEME_INVALID",
-        "the theme colour must be #rrggbb"
-    );
+    let color = if theme.color.trim().is_empty() {
+        String::new()
+    } else {
+        tokuly_core::color::hex_rgb(&theme.color)
+            .ok_or_else(|| AppError::invalid("THEME_INVALID", "the theme colour must be #rrggbb"))?
+    };
     Ok(ProfileTheme { color, style: theme.style, ..Default::default() })
 }
 

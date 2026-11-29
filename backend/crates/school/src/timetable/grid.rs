@@ -19,7 +19,6 @@ use crate::{
     text,
 };
 
-const MAX_ENTRIES_PER_CALL: usize = 100;
 const MAX_CHANGES: i64 = 500;
 const MAX_OVERRIDES: i64 = 200;
 
@@ -241,13 +240,6 @@ impl School {
         term_id: Uuid,
         inputs: &[TimetableEntryInput],
     ) -> AppResult<(Vec<TimetableEntry>, Vec<String>)> {
-        ensure!(!inputs.is_empty(), invalid, "NO_ENTRIES", "no classes given");
-        ensure!(
-            inputs.len() <= MAX_ENTRIES_PER_CALL,
-            invalid,
-            "TOO_MANY_ENTRIES",
-            "at most {MAX_ENTRIES_PER_CALL} classes per call"
-        );
         let own_subjects = subjects::map_of(&self.core, user_id).await?;
         let mut tx = self.core.db.begin().await?;
         let term = terms::own(&mut tx, user_id, term_id, true).await?;

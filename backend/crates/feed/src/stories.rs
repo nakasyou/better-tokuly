@@ -28,8 +28,6 @@ use crate::{
 const MAX_REEL_ITEMS: usize = 50;
 /// Rows read for one request, across all friends.
 const MAX_STORY_ROWS: i64 = 5000;
-/// IDs accepted by one `MarkMapStorySeen` call.
-const MAX_SEEN_IDS: usize = 200;
 
 #[derive(sqlx::FromRow)]
 struct StoryRow {
@@ -168,6 +166,7 @@ fn tray_entry(reel: &Reel, people: &HashMap<Uuid, UserSummary>) -> MapStoryTrayE
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl MapStoryService for Feed {
     async fn list_map_stories(
         &self,
@@ -235,13 +234,6 @@ impl MapStoryService for Feed {
     ) -> ServiceResult<MarkMapStorySeenResponse> {
         handle(async {
             let user_id = ctx.user_id()?;
-            ensure!(!request.activity_ids.is_empty(), invalid, "IDS_REQUIRED", "no story items given");
-            ensure!(
-                request.activity_ids.len() <= MAX_SEEN_IDS,
-                invalid,
-                "TOO_MANY_IDS",
-                "at most {MAX_SEEN_IDS} story items per request"
-            );
             let activity_ids = request.activity_ids.iter().map(|id| parse_id(id)).collect::<AppResult<Vec<Uuid>>>()?;
             self.core.cache.rate_limit(&format!("feed:story-seen:{user_id}"), 120, Duration::from_secs(60)).await?;
 

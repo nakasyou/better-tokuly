@@ -185,6 +185,7 @@ impl Dev {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl BotService for Dev {
     async fn create_bot(
         &self,

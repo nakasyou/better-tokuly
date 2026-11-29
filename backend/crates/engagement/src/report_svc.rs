@@ -12,6 +12,7 @@ use crate::{
 const PAGE: i64 = 30;
 const PAGE_MAX: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl ReportService for Engagement {
     async fn create_report(
         &self,

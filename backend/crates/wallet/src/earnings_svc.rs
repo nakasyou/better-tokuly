@@ -6,6 +6,7 @@ use tokuly_proto::wallet::*;
 
 use crate::{Wallet, earnings::resolve_period, payouts::validate_request, wallet_svc::MAX_PAGE};
 
+#[protovalidate_buffa::connect_impl]
 impl EarningsService for Wallet {
     async fn get_earnings_summary(
         &self,

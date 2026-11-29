@@ -12,7 +12,7 @@ use crate::{
     editing::Edit,
     hashtags,
     posting::{NewNote, requested_audience},
-    reactions::{MAX_NOTES_PER_CALL, Reaction},
+    reactions::Reaction,
     rules::{self, RULES_VERSION},
     timelines::MAX_PAGE,
     visibility::Viewer,
@@ -41,7 +41,6 @@ fn clamp_limit(requested: i32, (default, max): (i32, i32)) -> i64 {
 
 /// Parses the note IDs of a batch request (at most 100 of them).
 fn batch_ids<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> AppResult<Vec<Uuid>> {
-    ensure!(ids.len() <= MAX_NOTES_PER_CALL, invalid, "TOO_MANY_NOTES", "at most {MAX_NOTES_PER_CALL} notes per call");
     ids.map(parse_id).collect()
 }
 
@@ -58,6 +57,7 @@ impl Notes {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl NoteService for Notes {
     async fn get_note_rules(
         &self,
@@ -570,11 +570,9 @@ mod tests {
     }
 
     #[test]
-    fn batches_are_capped_and_ids_checked() {
+    fn batch_ids_are_checked() {
         let id = Uuid::now_v7().to_string();
         assert_eq!(batch_ids([id.as_str()].into_iter()).unwrap().len(), 1);
-        let many = vec![id.as_str(); MAX_NOTES_PER_CALL + 1];
-        assert_eq!(batch_ids(many.into_iter()).unwrap_err().reason, "TOO_MANY_NOTES");
         assert_eq!(batch_ids(["nope"].into_iter()).unwrap_err().reason, "INVALID_ID");
     }
 }

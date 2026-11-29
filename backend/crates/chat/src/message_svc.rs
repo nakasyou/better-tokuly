@@ -6,6 +6,7 @@ use tokuly_proto::chat::*;
 
 use crate::{Chat, conversation_svc::page_of};
 
+#[protovalidate_buffa::connect_impl]
 impl MessageService for Chat {
     async fn send_message(
         &self,

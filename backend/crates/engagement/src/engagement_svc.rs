@@ -11,8 +11,6 @@ use crate::{
     subjects::{Subject, SubjectKey, requested_type},
 };
 
-/// Subjects one `BatchGetEngagement` call may ask about.
-const MAX_BATCH: usize = 100;
 /// Subjects of a batch resolved at once.
 const RESOLVE_CONCURRENCY: usize = 8;
 
@@ -67,6 +65,7 @@ impl Engagement {
     }
 }
 
+#[protovalidate_buffa::connect_impl]
 impl EngagementService for Engagement {
     async fn get_engagement(
         &self,
@@ -92,12 +91,6 @@ impl EngagementService for Engagement {
         handle(async {
             let viewer = ctx.maybe_user_id()?;
             let request = request.to_owned_message();
-            ensure!(
-                request.subjects.len() <= MAX_BATCH,
-                invalid,
-                "TOO_MANY_SUBJECTS",
-                "at most {MAX_BATCH} subjects per call"
-            );
             let mut wanted = Vec::with_capacity(request.subjects.len());
             for subject in request.subjects {
                 wanted.push((requested_type(subject.r#type)?, subject.id));

@@ -8,6 +8,7 @@ use crate::{
     clips::{ClipInput, MAX_PAGE},
 };
 
+#[protovalidate_buffa::connect_impl]
 impl ClipService for Notes {
     async fn create_clip(
         &self,

@@ -10,6 +10,7 @@ use crate::{Plans, checklist::ItemChange};
 /// Largest page of any list in this service.
 const MAX_PAGE: i64 = 100;
 
+#[protovalidate_buffa::connect_impl]
 impl PlanService for Plans {
     async fn create_plan(
         &self,
