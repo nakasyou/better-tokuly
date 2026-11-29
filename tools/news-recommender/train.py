@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fine-tune a text Transformer to rank next-article candidates on public data."""
+"""Fine-tune a text Transformer to rank candidates from an IDEA-shaped export."""
 
 from __future__ import annotations
 
@@ -396,7 +396,15 @@ def ranking_metrics(examples: list[Example], scores: list[float]) -> dict[str, f
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dataset_dir", type=Path, help="IDEA dataset directory with articles.json and interactions.json")
+    parser.add_argument(
+        "dataset_dir", type=Path, help="directory with articles.json and interactions.json from an IDEA-shaped export"
+    )
+    parser.add_argument(
+        "--dataset-source",
+        choices=("tokuly-opt-in-export", "informfully-idea"),
+        required=True,
+        help="operator-supplied source label for metrics.json; the input directory is not verified",
+    )
     parser.add_argument("--model", default="google-bert/bert-base-multilingual-cased")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "artifacts")
     parser.add_argument("--max-history", type=int, default=20)
@@ -496,9 +504,17 @@ def main() -> None:
     trainer.save_model(str(args.output))
     tokenizer.save_pretrained(args.output)
     report = {
-        "dataset": "Informfully IDEA",
+        "dataset": args.dataset_source,
         "base_model": args.model,
         "device": str(training_args.device),
+        "interaction_timestamp_precision": (
+            "UTC day" if args.dataset_source == "tokuly-opt-in-export" else "as published by source"
+        ),
+        "candidate_catalog_scope": (
+            "articles clicked by the opted-in cohort; not the full Tokuly feed"
+            if args.dataset_source == "tokuly-opt-in-export"
+            else "articles present in the public IDEA dataset"
+        ),
         "max_history": args.max_history,
         "max_length": args.max_length,
         "validation_fraction": args.validation_fraction,

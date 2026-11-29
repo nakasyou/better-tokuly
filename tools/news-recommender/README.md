@@ -1,35 +1,56 @@
 # News recommender experiment
 
-This offline experiment fine-tunes a multilingual BERT ranker on the publicly released Informfully IDEA news dataset. It uses article outlet/category metadata, article-age buckets, and the dataset's interaction records to form next-article examples, then compares the model with popularity and a proxy that applies Tokuly's freshness/tag-affinity score to the dataset's categories. It does not pass scraped article titles or leads to the model, and it does not read Tokuly's database or use Tokuly user data. IDEA covers UK news in English, so this benchmark says nothing about ranking quality for Japanese Tokuly feeds.
+This offline experiment fine-tunes a multilingual BERT ranker from an IDEA-shaped export. For Tokuly training, create the input with `tokuly news-training-export`; the command includes only consenting adults' eligible clicks. The export is pseudonymized behavioral data and remains sensitive. Keep it in a trusted, private directory outside the repository and never commit, upload, or publish it. The training script reads the two JSON files directly and does not connect to Tokuly's database.
 
-## Run locally
+## Train from the Tokuly export
 
-Clone the public dataset repository, then run the experiment from the project root:
+Run the export command in a trusted environment with access to the configured Tokuly database. It refuses an existing output directory and writes owner-only files. The generated directory contains `articles.json` and `interactions.json` in the format consumed by `train.py`.
+
+From the project root, keep both the export and resulting checkpoint in a private local directory:
+
+    private_root="$(mktemp -d)"
+    export_dir="$private_root/export"
+    model_dir="$private_root/model"
+    tokuly news-training-export --out "$export_dir" --days 180
+    uv run --project tools/news-recommender --python 3.14 python tools/news-recommender/train.py \
+      "$export_dir" --dataset-source tokuly-opt-in-export --output "$model_dir"
+
+The export contains, at most, each eligible reader's latest click per article since opt-in and within the requested window (180 days by default). Each reader receives a fresh random ID for that export, and click times are rounded to the UTC day. Because exact same-day ordering is lost, `train.py` treats each event as available at UTC midnight and skips a click if its article's precise publication timestamp is later that day. Candidate availability and article-age features therefore use a day-start approximation. The export includes metadata only for articles clicked by that cohort, so its candidate catalog is not the full Tokuly feed. Keep the export and trained checkpoint private unless a separate review approves publishing derived artifacts. Neither file is copied into the repository by this workflow.
+
+The script uses Hugging Face Trainer, which selects Apple's MPS device when available, CUDA on supported Linux machines, or CPU otherwise. Pass `--cpu` to force CPU. The default model is `google-bert/bert-base-multilingual-cased`.
+
+## Public IDEA benchmark
+
+To reproduce the public-data benchmark separately, clone Informfully's dataset repository and label that run explicitly:
 
     git clone --depth 1 https://github.com/Informfully/Datasets.git /tmp/Informfully-Datasets
     uv run --project tools/news-recommender --python 3.14 python tools/news-recommender/train.py \
-      /tmp/Informfully-Datasets/IDEA/dataset --output tools/news-recommender/artifacts
+      /tmp/Informfully-Datasets/IDEA/dataset --dataset-source informfully-idea \
+      --output /tmp/tokuly-news-ranker-idea-benchmark
 
-The script uses Hugging Face Trainer, which selects Apple's MPS device when available, CUDA on supported Linux machines, or CPU otherwise. Pass --cpu to force CPU. The default model is google-bert/bert-base-multilingual-cased.
+IDEA covers UK news in English; its benchmark does not establish ranking quality for Japanese Tokuly feeds. Do not mix public benchmark interactions and Tokuly exports in one training run without making the sources and consent scope explicit.
 
-The default run samples up to 3,000 positive training examples and uses four unseen articles from the 500 newest articles published by each event time as training negatives. A single global timestamp cutoff separates roughly the earliest 80% of interactions for training from later interactions for validation, so neither model training nor either baseline sees post-cutoff events. Training positives and validation targets are limited to a simulated pool of the 500 newest published IDEA articles; when a user's first unseen post-cutoff click is outside the pool, their history advances until an in-pool target is found. Each validation target is ranked against up to 49 sampled unseen articles from that same pool. Unseen in-pool articles clicked at the same timestamp are treated as simultaneous positives in one slate. Validation users are sampled deterministically with the configured seed. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics; tied scores break by newest publication time and then article ID. This pool does not reproduce Tokuly's historical visibility/removal filters or its UUID tie order, and the sampled slate does not reproduce inference's 64-position rerank window. These results are an offline experiment, not a production quality claim.
+The `--dataset-source` value is an operator-supplied label recorded in `metrics.json`; the script does not verify the input directory's provenance. Use the label matching the data actually supplied. The default model is `google-bert/bert-base-multilingual-cased`.
 
-The category proxy applies the current deterministic feed score: 36-hour article freshness half-life, plus click-only category affinity with a configurable decay half-life (30 days by default), bounded tag scores, and the feed's interest gain and clamp. IDEA lacks Tokuly's source defaults and title/summary-derived tags, so this is not a full replay of the production feed. Random exploration slots are excluded because this compares deterministic retrieval scores. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics; tied scores break by newest publication time and then article ID. These sampled-candidate results are an offline experiment, not a production quality claim.
+For either source, the default run samples up to 3,000 positive training examples and uses four unseen articles from the 500 newest articles published by each event time as training negatives. A single global timestamp cutoff separates roughly the earliest 80% of interactions for training from later interactions for validation, so neither model training nor either baseline sees post-cutoff events. Training positives and validation targets are limited to a simulated pool of the 500 newest published articles present in the input directory; when a user's first unseen post-cutoff click is outside the pool, their history advances until an in-pool target is found. Each validation target is ranked against up to 49 sampled unseen articles from that same pool. Unseen in-pool articles clicked at the same timestamp are treated as simultaneous positives in one slate. Validation users are sampled deterministically with the configured seed. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics; tied scores break by newest publication time and then article ID. For a Tokuly export, the catalog contains only articles clicked by the opted-in cohort, so these candidates do not represent the full feed; clicks on articles published after the beginning of their UTC click day are also omitted because their exact time is unknown. The simulated pool does not reproduce Tokuly's historical visibility/removal filters or its UUID tie order, and the sampled slate does not reproduce inference's 64-position rerank window. These results are an offline experiment, not a production quality claim.
+
+The category proxy applies the current deterministic feed score: 36-hour article freshness half-life, plus click-only category affinity with a configurable decay half-life (30 days by default), bounded tag scores, and the feed's interest gain and clamp. The Tokuly export contains no source defaults or title/summary-derived tags, and its clicked-article catalog is not the full feed, so it is not a full replay of production ranking. Random exploration slots are excluded because this compares deterministic retrieval scores. Recall@10, MRR, and NDCG@10 come from TorchMetrics retrieval metrics; tied scores break by newest publication time and then article ID. These sampled-candidate results are an offline experiment, not a production quality claim.
 
 ## Data and model licenses
 
-The Informfully repository licenses its contents under MIT; the IDEA paper is CC BY 4.0. Give credit to Informfully and cite the paper when reusing the data. The model uses only outlet/category metadata from articles, not scraped article text, surveys, or user-profile fields. Released interaction IDs are used only to group events in memory and are not written to the model or metrics. The base model is Apache-2.0.
+The public Informfully dataset repository is MIT-licensed; the IDEA paper is CC BY 4.0. Credit Informfully and cite the paper when reusing those public data. Tokuly exports contain opted-in users' behavioral data and are not public datasets. The model uses outlet/category metadata and article-age buckets, not titles, summaries, URLs, or account identifiers. Export pseudonyms are used only to group events in memory and are not written to model inputs or metrics. The base model is Apache-2.0.
 
 - Dataset: [Informfully/Datasets](https://github.com/Informfully/Datasets)
 - Dataset paper: [IDEA – Informfully Dataset with Enhanced Attributes](https://ceur-ws.org/Vol-3898/paper1.pdf)
 - Base model: [google-bert/bert-base-multilingual-cased](https://huggingface.co/google-bert/bert-base-multilingual-cased)
 
-Model weights and metrics stay under the local artifacts/ directory and are excluded from Docker build contexts. The offline experiment does not access Tokuly's database or collect Tokuly user data.
+Model weights and metrics are written to the output directory. Keep outputs from Tokuly exports private until their release has been reviewed. The default `tools/news-recommender/artifacts/` output is ignored by Git, and the entire recommender tool is excluded from Docker build contexts; the workflow above writes to a private directory outside the repository.
 
 ## Export for the Rust ranker
 
-After training, export the local checkpoint to the runtime format:
+After a checkpoint has passed review for the intended feed and release, export it to the runtime format:
 
-    uv run --project tools/news-recommender --extra export --python 3.14 python tools/news-recommender/export_onnx.py
+    uv run --project tools/news-recommender --extra export --python 3.14 python tools/news-recommender/export_onnx.py \
+      --model-dir "$model_dir" --output "$private_root/runtime"
 
-The output directory contains `model.onnx`, `tokenizer.json`, and a checksum- and feature-versioned `manifest.json`. Only publish a model artifact after held-out evaluation shows a useful improvement over the feed-score category proxy; keep weights outside the repository and Docker build context. Set `TOKULY_NEWS_RANKER_MODEL_DIR` to the mounted directory to enable inference. If it is unset or the artifact cannot load, the existing non-ML ranking remains active. The ranker uses recent local click history only for each request; that history is not exported to the training pipeline.
+The output directory contains `model.onnx`, `tokenizer.json`, and a checksum- and feature-versioned `manifest.json`. Keep the raw Tokuly export out of the runtime artifact and any public release. Publish a reviewed model artifact outside the repository and Docker build context. Set `TOKULY_NEWS_RANKER_MODEL_DIR` to the mounted directory to enable inference. If it is unset or the artifact cannot load, the existing non-ML ranking remains active. At serving time, the ranker uses recent local click history per request; this online history is not exported to the training pipeline.
