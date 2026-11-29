@@ -5,7 +5,7 @@ import { chat, create } from "@tokuly/api";
 import * as dev from "@tokuly/api/gen/tokuly/dev/v1/dev_pb.js";
 import { HAND_OVER_TIMEOUT_MS } from "@tokuly/core/miniapps";
 import { type Call, PROTOCOL } from "@tokuly/miniapp/protocol";
-import { Alert } from "react-native";
+import { Alert, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useSessionStore } from "#/features/session/store";
 import { api } from "#/lib/api";
@@ -148,6 +148,19 @@ async function open(conversationId = "c1") {
   await screen.findByTestId("mini-app-view");
 }
 
+async function withPlatform<T>(os: string, version: string, action: () => Promise<T>) {
+  const originalOS = Object.getOwnPropertyDescriptor(Platform, "OS");
+  const originalVersion = Object.getOwnPropertyDescriptor(Platform, "Version");
+  Object.defineProperty(Platform, "OS", { configurable: true, value: os });
+  Object.defineProperty(Platform, "Version", { configurable: true, value: version });
+  try {
+    return await action();
+  } finally {
+    if (originalOS) Object.defineProperty(Platform, "OS", originalOS);
+    if (originalVersion) Object.defineProperty(Platform, "Version", originalVersion);
+  }
+}
+
 /** A button that hands something over works once its sheet has been in front for a moment. */
 async function pressArmed(testID: string) {
   const button = screen.getByTestId(testID);
@@ -191,6 +204,63 @@ describe("MiniAppScreen", () => {
     expect(mayStart({ url: `${ORIGIN}/next`, isTopFrame: true })).toBe(true);
     expect(mayStart({ url: "https://evil.example/", isTopFrame: true })).toBe(false);
     expect(mayStart({ url: "tokuly://wallet", isTopFrame: true })).toBe(false);
+  });
+
+  it("uses the JS shim in the iOS 26 development E2E build", async () => {
+    const previous = process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY;
+    process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY = "1";
+    try {
+      await withPlatform("ios", "26.2", async () => {
+        signIn();
+        await open();
+        expect(mockWeb.props.injectedJavaScriptBeforeContentLoaded).toContain(
+          "User denied Geolocation",
+        );
+        expect(screen.getByTestId("mini-app-geolocation-e2e-mode")).toHaveTextContent(
+          "JS shim geolocation denial E2E",
+        );
+      });
+    } finally {
+      if (previous === undefined) delete process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY;
+      else process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY = previous;
+    }
+  });
+
+  it("omits the shim only on iOS 27+ in the development native-delegate E2E build", async () => {
+    const previous = process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY;
+    process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY = "1";
+    try {
+      await withPlatform("ios", "27.2", async () => {
+        signIn();
+        await open();
+        expect(mockWeb.props.geolocationEnabled).toBe(false);
+        expect(mockWeb.props.injectedJavaScriptBeforeContentLoaded).toBeUndefined();
+        expect(screen.getByTestId("mini-app-geolocation-e2e-mode")).toHaveTextContent(
+          "Native geolocation denial E2E",
+        );
+      });
+    } finally {
+      if (previous === undefined) delete process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY;
+      else process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY = previous;
+    }
+  });
+
+  it("keeps the JS shim on Android when the native-delegate flag is set", async () => {
+    const previous = process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY;
+    process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY = "1";
+    try {
+      await withPlatform("android", "35", async () => {
+        signIn();
+        await open();
+        expect(mockWeb.props.injectedJavaScriptBeforeContentLoaded).toContain(
+          "User denied Geolocation",
+        );
+        expect(screen.queryByTestId("mini-app-geolocation-e2e-mode")).toBeNull();
+      });
+    } finally {
+      if (previous === undefined) delete process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY;
+      else process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY = previous;
+    }
   });
 
   it("takes the page down as soon as it is seen elsewhere, while it is still loading", async () => {

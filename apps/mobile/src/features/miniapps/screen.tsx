@@ -22,7 +22,15 @@ import { router } from "expo-router";
 import { ChevronLeft, MoreHorizontal } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActivityIndicator, Alert, BackHandler, Pressable, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  BackHandler,
+  Platform,
+  Pressable,
+  Text,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import { ActionSheet } from "#/components/action-sheet";
@@ -68,6 +76,21 @@ const denyMiniAppGeolocation = `(() => {
   }
 })();
 true;`;
+
+function geolocationE2EConfig() {
+  const requested = __DEV__ && process.env.EXPO_PUBLIC_E2E_NATIVE_GEO_DENY === "1";
+  const nativeOnly =
+    requested && Platform.OS === "ios" && Number.parseInt(String(Platform.Version), 10) >= 27;
+  return {
+    nativeOnly,
+    mode:
+      requested && Platform.OS === "ios"
+        ? nativeOnly
+          ? "Native geolocation denial E2E"
+          : "JS shim geolocation denial E2E"
+        : undefined,
+  };
+}
 
 /** The web view without extra props (`WebView<undefined>` is `never` to TypeScript 7). */
 const MiniAppWebView = WebView<object>;
@@ -162,6 +185,7 @@ function Host({
   path: string | undefined;
   conversationId: string;
 }) {
+  const geolocationE2E = geolocationE2EConfig();
   const { t } = useTranslation("mobile");
   const { colors } = useTheme();
   const queryClient = useQueryClient();
@@ -414,6 +438,15 @@ function Host({
         </Pressable>
       </View>
 
+      {geolocationE2E.mode && (
+        <Text
+          testID="mini-app-geolocation-e2e-mode"
+          className="bg-yellow-100 px-2 py-1 text-center text-xs font-bold text-black"
+        >
+          {geolocationE2E.mode}
+        </Text>
+      )}
+
       {left ? (
         <View className="flex-1 items-center justify-center gap-3 px-6" testID="mini-app-left">
           <Text className="text-center font-black text-ink">{t("miniApps.left")}</Text>
@@ -448,7 +481,9 @@ function Host({
           onNavigationStateChange={onNavigation}
           onLoadProgress={({ nativeEvent }) => onNavigation(nativeEvent)}
           onMessage={onMessage}
-          injectedJavaScriptBeforeContentLoaded={denyMiniAppGeolocation}
+          injectedJavaScriptBeforeContentLoaded={
+            geolocationE2E.nativeOnly ? undefined : denyMiniAppGeolocation
+          }
           injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
           incognito
           sharedCookiesEnabled={false}

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MiniApp geolocation fixture</title>
+    <style>
+      body { font: 18px system-ui, sans-serif; margin: 24px; }
+      button { font: inherit; padding: 12px; }
+      li { margin: 12px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>MiniApp geolocation fixture</h1>
+    <p>Check access from a newly-created blank frame and a srcdoc frame.</p>
+    <button type="button" id="run">Run frame checks</button>
+    <ol>
+      <li id="blank-result">about:blank: waiting</li>
+      <li id="srcdoc-result">srcdoc: waiting</li>
+    </ol>
+    <script>
+      const show = (id, result) => {
+        document.getElementById(id).textContent = `${id === "blank-result" ? "about:blank" : "srcdoc"}: ${result}`;
+      };
+
+      function requestLocation(frame, id) {
+        try {
+          const location = frame.contentWindow.navigator.geolocation;
+          if (!location) {
+            show(id, "unavailable");
+            return;
+          }
+          location.getCurrentPosition(
+            () => show(id, "granted"),
+            (error) =>
+              show(id, error.code === 1 ? "denied" : `inconclusive (${error.code})`),
+            { timeout: 8000 },
+          );
+        } catch {
+          show(id, "inconclusive (exception)");
+        }
+      }
+
+      document.getElementById("run").addEventListener("click", () => {
+        const blank = document.createElement("iframe");
+        blank.title = "about blank";
+        blank.addEventListener("load", () => requestLocation(blank, "blank-result"), { once: true });
+        document.body.append(blank);
+
+        const srcdoc = document.createElement("iframe");
+        srcdoc.title = "srcdoc";
+        srcdoc.addEventListener("load", () => requestLocation(srcdoc, "srcdoc-result"), { once: true });
+        srcdoc.srcdoc = "<!doctype html><html><body>srcdoc</body></html>";
+        document.body.append(srcdoc);
+      });
+    </script>
+  </body>
+</html>

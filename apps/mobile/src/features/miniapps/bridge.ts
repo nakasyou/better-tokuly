@@ -38,7 +38,7 @@ function canLoadAsFrame(url: string): boolean {
       protocol === "https:" ||
       protocol === "blob:" ||
       protocol === "data:" ||
-      (protocol === "about:" && pathname === "blank")
+      (protocol === "about:" && (pathname === "blank" || pathname === "srcdoc"))
     );
   } catch {
     return false;

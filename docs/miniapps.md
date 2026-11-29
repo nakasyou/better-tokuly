@@ -133,9 +133,9 @@ the main frame, only while it shows the approved origin.
   Only URLs without a host go to JS there, and an answer later than 250 ms
   refuses them (`refuseUnansweredLoads`; the library would allow the load).
   Frames inside it may load embedded HTTP(S) pages, plus `about:blank`,
-  `data:`, and `blob:` documents while their parent remains on the approved
-  origin; iOS uses WebKit's target frame to distinguish an embed from a
-  top-level navigation.
+  `about:srcdoc`, `data:`, and `blob:` documents while their parent remains on
+  the approved origin; iOS uses WebKit's target frame to distinguish an embed
+  from a top-level navigation.
   Off-origin requests without a target frame (`_blank`/`window.open`) and
   custom URL schemes are refused; same-origin new-window requests stay in
   the current view.

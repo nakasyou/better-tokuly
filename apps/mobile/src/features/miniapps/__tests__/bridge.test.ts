@@ -129,6 +129,7 @@ describe("mayLoad on iOS", () => {
   it("allows local frame documents only inside the approved mini app", () => {
     for (const url of [
       "about:blank",
+      "about:srcdoc",
       "data:text/html,embedded",
       "blob:https://warikan.example/id",
     ]) {
@@ -139,6 +140,30 @@ describe("mayLoad on iOS", () => {
         ),
       ).toBe(true);
       expect(mayLoad({ url, isTopFrame: true }, ORIGIN)).toBe(false);
+    }
+    for (const request of [
+      { url: "about:srcdoc", isTopFrame: true },
+      {
+        url: "about:srcdoc",
+        isTopFrame: false,
+        hasTargetFrame: false,
+        mainDocumentURL: `${ORIGIN}/`,
+      },
+      { url: "about:srcdoc", isTopFrame: false, hasTargetFrame: true },
+      {
+        url: "about:srcdoc",
+        isTopFrame: false,
+        hasTargetFrame: true,
+        mainDocumentURL: "https://other.example/",
+      },
+      {
+        url: "about:config",
+        isTopFrame: false,
+        hasTargetFrame: true,
+        mainDocumentURL: `${ORIGIN}/`,
+      },
+    ]) {
+      expect(mayLoad(request, ORIGIN)).toBe(false);
     }
     for (const url of ["javascript:alert(1)", "file:///tmp/a"]) {
       expect(

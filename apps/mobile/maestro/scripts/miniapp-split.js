@@ -158,4 +158,8 @@ function arrange() {
   output.kid = kid.handle;
   return true;
 }
-output.run = arrange() ? "yes" : "no";
+const arranged = arrange();
+output.run = arranged ? "yes" : "no";
+if (typeof REQUIRE_RUN !== "undefined" && REQUIRE_RUN === "yes" && !arranged) {
+  throw new Error("This Maestro flow requires MiniApp setup, but the local API rejected it.");
+}

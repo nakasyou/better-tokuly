@@ -1,0 +1,68 @@
+appId: app.tokuly.mobile
+name: Deny geolocation requests from dynamically-created MiniApp frames
+env:
+  PASSWORD: tokuly-e2e-pass
+---
+# Run against an isolated local API (TOKULY_DEV_MINI_APP_ALLOW_LOOPBACK=true).
+# Use a dedicated simulator, not a personal phone.
+# Build the development app with EXPO_PUBLIC_E2E_NATIVE_GEO_DENY=1 for both runs:
+# iOS 26 should show the JS shim mode; iOS 27+ should show native delegate mode.
+# The marker is rendered by the JS bundle, so set the variable before starting Metro.
+# Build and start Metro with the same local web URL used below:
+#   EXPO_PUBLIC_TOKULY_URL=http://localhost:53258 EXPO_PUBLIC_E2E_NATIVE_GEO_DENY=1 pnpm --dir apps/mobile exec expo run:ios --device "$UDID" --port 8084
+# DEV_CLIENT_URL opens that Metro server over simulator localhost, without LAN discovery:
+#   exp+tokuly://?__expo_url=http%3A%2F%2Flocalhost%3A8084
+# Ensure Location Services is on in Settings > Privacy & Security on this simulator.
+# Before either run, grant the app Location access and set a simulator location:
+#   xcrun simctl privacy "$UDID" grant location app.tokuly.mobile
+#   xcrun simctl location "$UDID" set 37.3349,-122.0090
+# A missing JS shim then produces a location result instead of a saved OS denial.
+# Serve apps/mobile/maestro/fixtures/miniapp-geolocation on port 5181:
+#   python3 -m http.server 5181 --bind 127.0.0.1 --directory apps/mobile/maestro/fixtures/miniapp-geolocation
+# Set UDID to a dedicated, booted iOS Simulator (never rely on Maestro's default target):
+#   UDID=<isolated-simulator-udid>
+# With an isolated stack's web and Mailpit endpoints on 53258 and 58058, run once
+# on iOS 26 and once on iOS 27+:
+#   maestro test --device="$UDID" apps/mobile/maestro/flows/miniapp-geolocation.yaml --env SERVER=http://localhost:53258 --env MINIAPP=http://127.0.0.1:5181 --env MAILPIT=http://127.0.0.1:58058 --env REQUIRE_RUN=yes --env EXPECTED_GEO_MODE='JS shim geolocation denial E2E' --env DEV_CLIENT_URL='exp+tokuly://?__expo_url=http%3A%2F%2Flocalhost%3A8084'
+#   maestro test --device="$UDID" apps/mobile/maestro/flows/miniapp-geolocation.yaml --env SERVER=http://localhost:53258 --env MINIAPP=http://127.0.0.1:5181 --env MAILPIT=http://127.0.0.1:58058 --env REQUIRE_RUN=yes --env EXPECTED_GEO_MODE='Native geolocation denial E2E' --env DEV_CLIENT_URL='exp+tokuly://?__expo_url=http%3A%2F%2Flocalhost%3A8084'
+- runScript: ../scripts/miniapp-split.js
+- runFlow:
+    when:
+      true: ${output.run == 'yes'}
+    commands:
+      - runFlow:
+          file: ../subflows/launch-dev-client.yaml
+          env:
+            DEV_CLIENT_URL: "${DEV_CLIENT_URL}"
+      - tapOn: { id: "welcome-sign-in" }
+      - runFlow:
+          file: ../subflows/sign-in.yaml
+          env:
+            ACCOUNT: ${output.me}
+            PASSWORD: ${PASSWORD}
+      - runFlow:
+          file: ../subflows/open-tab.yaml
+          env: { TAB: "tab-chats" }
+      - extendedWaitUntil:
+          visible: { id: "${'conversation-' + output.yuiName}" }
+          timeout: 20000
+      - tapOn: { id: "${'conversation-' + output.yuiName}" }
+      - extendedWaitUntil:
+          visible: { id: "mini-app-card" }
+          timeout: 20000
+      - tapOn: { id: "mini-app-card" }
+      - assertVisible: ${EXPECTED_GEO_MODE}
+      - extendedWaitUntil:
+          visible: "MiniApp geolocation fixture"
+          timeout: 20000
+      - takeScreenshot: 01-geolocation-fixture
+      - tapOn: "Run frame checks"
+      - extendedWaitUntil:
+          visible: "about:blank: denied.*"
+          timeout: 12000
+      - extendedWaitUntil:
+          visible: "srcdoc: denied.*"
+          timeout: 12000
+      - assertNotVisible: "about:blank: granted"
+      - assertNotVisible: "srcdoc: granted"
+      - takeScreenshot: 02-geolocation-denied

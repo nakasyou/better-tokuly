@@ -1,0 +1,28 @@
+appId: app.tokuly.mobile
+name: Launch the development build from a local Metro URL
+---
+# The simulator can reach the host's Metro server over localhost without LAN discovery.
+- clearKeychain
+- retry:
+    maxRetries: 2
+    commands:
+      - launchApp:
+          clearState: true
+          permissions:
+            all: allow
+            location: "${LOCATION || (maestro.platform == 'ios' ? 'inuse' : 'allow')}"
+            microphone: ${MICROPHONE || 'allow'}
+            bluetooth: ${BLUETOOTH || 'allow'}
+            notifications: ${NOTIFICATIONS || 'allow'}
+      - openLink: "${DEV_CLIENT_URL}"
+      - runFlow: confirm-open-link.yaml
+      - tapOn:
+          text: "Continue"
+          optional: true
+      - extendedWaitUntil:
+          visible: "Close"
+          timeout: 10000
+      - tapOn: "Close"
+      - extendedWaitUntil:
+          visible: { id: "welcome-screen" }
+          timeout: 60000
