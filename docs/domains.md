@@ -392,6 +392,8 @@ what the other domains emit.
 - For a person's own assistant (Tokuly Bot, with their leave): their plans that
   are not over, as title, time, place and their own answer only
   (`Plans::plans_for_assistant`; no other people, descriptions or comments).
+  A plan keeps, per field, everyone who ever wrote its title or its place,
+  former organizers too, so their words leave only with all their consent.
 
 ## school — 時間割・勉強・テスト
 

@@ -635,7 +635,14 @@ async fn heartbeats_make_the_audience_the_viewer_count_and_the_viewer_list() {
     ];
     expected.sort();
     assert_eq!(seen, expected);
-    assert_eq!(viewers.viewer_count, 4);
+    assert_eq!((viewers.viewer_count, viewers.signed_in_count), (4, 2));
+    // A page of one still says how many there are in all.
+    let first_page = ListViewersRequest {
+        page: Some(tokuly_proto::common::PageRequest { limit: 1, ..Default::default() }).into(),
+        ..list.clone()
+    };
+    let page: ListViewersResponse = ctx.call(STREAMS, "ListViewers", Some(&alice), &first_page).await.unwrap();
+    assert_eq!((page.viewers.len(), page.signed_in_count), (1, 2));
 
     // Watching is measured: one view per viewer, and the time between reports.
     let _: ReportWatchingResponse = ctx.call(STREAMS, "ReportWatching", Some(&bob), &watch("")).await.unwrap();

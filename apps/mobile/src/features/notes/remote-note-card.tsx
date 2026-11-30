@@ -7,6 +7,7 @@ import { Alert, Linking, Pressable, Text, View } from "react-native";
 import { ActionSheet } from "#/components/action-sheet";
 import { Avatar } from "#/components/avatar";
 import { openRemoteProfile } from "#/features/federation/remote-account";
+import { remoteEmojiText } from "#/features/federation/remote-emoji-text";
 import { currentAccount, isActive } from "#/features/session/account";
 import { errorMessage } from "#/lib/errors";
 import { noteSubject } from "./actions";
@@ -70,7 +71,7 @@ export const RemoteNoteCard = memo(function RemoteNoteCard({ note }: { note: not
             className="flex-row items-center gap-1.5"
           >
             <Text className="shrink font-black text-ink" numberOfLines={1}>
-              {note.author?.displayName || origin.address}
+              {remoteEmojiText(note.author?.displayName || origin.address, origin.authorEmojis, 16)}
             </Text>
             <Text className="shrink text-sm text-ink-faint" numberOfLines={1}>
               {origin.address}

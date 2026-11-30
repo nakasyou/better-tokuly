@@ -562,6 +562,9 @@ message ListViewersResponse {
   tokuly.common.v1.PageInfo page = 2;
   // Everyone watching, guests included.
   int64 viewer_count = 3;
+  // The signed-in viewers the caller may see, over all pages (what
+  // `viewers` lists a page of).
+  int64 signed_in_count = 4;
 }
 
 message RaidStreamRequest {

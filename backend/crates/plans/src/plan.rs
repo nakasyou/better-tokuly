@@ -796,8 +796,10 @@ impl Plans {
         let row: PlanRow = sqlx::query_as(concat!(
             "INSERT INTO plans AS p (host_id, title, emoji, description, start_kind, start_at, start_date, end_at, end_date, time_zone,
                                      sort_at, over_at, place_name, place_lat, place_lng, place_id, place_address, guests_can_invite, capacity,
-                                     remind_day_before, remind_minutes_before, day_before_due_at, before_due_at, attended_due_at, currency, poll_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                                     remind_day_before, remind_minutes_before, day_before_due_at, before_due_at, attended_due_at, currency, poll_id,
+                                     title_authors, place_authors)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
+                     ARRAY[$1]::uuid[], CASE WHEN $13 <> '' OR $17 <> '' THEN ARRAY[$1]::uuid[] ELSE '{}' END)
              RETURNING ",
             plan_columns!()
         ))
@@ -919,6 +921,12 @@ impl Plans {
 
         let time_changed = schedule != old_schedule;
         let place_changed = place != old_place;
+        // Who changed the words joins their authors (`title_authors`, `place_authors`).
+        let title_written = title != old.title || emoji != old.emoji;
+        let place_words = |place: &Option<Place>| {
+            place.as_ref().map(|place| (place.name.clone(), place.address.clone())).unwrap_or_default()
+        };
+        let place_written = place_words(&place) != place_words(&old_place);
         if time_changed || place_changed {
             // (Valkey, not the pool: nothing here waits for a database connection.)
             core.cache
@@ -951,7 +959,9 @@ impl Plans {
                  currency = $22,
                  day_before_due_at = CASE WHEN $23 THEN $24 ELSE day_before_due_at END,
                  before_due_at = CASE WHEN $23 THEN $25 ELSE before_due_at END,
-                 attended_due_at = CASE WHEN $26 AND attended_at IS NULL THEN $27 ELSE attended_due_at END
+                 attended_due_at = CASE WHEN $26 AND attended_at IS NULL THEN $27 ELSE attended_due_at END,
+                 title_authors = CASE WHEN $28 AND NOT $30 = ANY(title_authors) THEN title_authors || $30 ELSE title_authors END,
+                 place_authors = CASE WHEN $29 AND NOT $30 = ANY(place_authors) THEN place_authors || $30 ELSE place_authors END
              WHERE p.id = $1 RETURNING ",
             plan_columns!()
         ))
@@ -982,6 +992,9 @@ impl Plans {
         .bind(due.before)
         .bind(time_changed)
         .bind(due.attended)
+        .bind(title_written)
+        .bind(place_written)
+        .bind(user_id)
         .fetch_one(&mut *tx)
         .await?;
 

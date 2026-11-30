@@ -776,6 +776,7 @@ impl LiveStreamService for Live {
                 viewers,
                 page: info.into(),
                 viewer_count: stream.viewer_count.max(total_signed_in as i64),
+                signed_in_count: total_signed_in as i64,
                 ..Default::default()
             })
         })

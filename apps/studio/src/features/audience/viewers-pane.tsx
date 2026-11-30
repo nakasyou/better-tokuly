@@ -29,6 +29,8 @@ export function ViewersPane({ stream }: { stream: live.Stream }) {
   });
   const viewers = query.data?.pages.flatMap((page) => page.viewers) ?? [];
   const total = query.data?.pages[0]?.viewerCount ?? 0n;
+  // All signed-in viewers, as the server counts them: the list loads them a page at a time.
+  const signedIn = query.data?.pages[0]?.signedInCount ?? 0n;
   if (!onAir) {
     const ended = stream.summary?.status === live.StreamStatus.ENDED;
     return (
@@ -43,7 +45,7 @@ export function ViewersPane({ stream }: { stream: live.Stream }) {
       <p className="px-1 pb-2 text-sm font-bold text-ink-soft" data-testid="viewers-total">
         {t("viewersList.total", {
           formatted: formatCount(i18n.language, total),
-          signedIn: viewers.length,
+          signedIn: formatCount(i18n.language, signedIn),
         })}
       </p>
       {viewers.length === 0 ? (

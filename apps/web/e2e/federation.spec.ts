@@ -41,14 +41,24 @@ test("an account elsewhere is found, followed, and its post reaches the followin
     await expect(card).toContainText(`@bob@${fediverse.host}`);
     await expect(card).toContainText("ほかのサーバーからこんにちは");
     await expect(card).not.toContainText("alert");
-    // Its avatar comes from this server's image proxy.
-    const found = await rpc<{ account: { avatar?: { url: string } } }>(
-      request,
-      `${FEDERATION}/LookUpRemoteAccount`,
-      { address: `@bob@${fediverse.host}` },
-      me,
-    );
+    // Its avatar, header and emoji come from this server's image proxy; its fields are shown.
+    const found = await rpc<{
+      account: {
+        avatar?: { url: string };
+        header?: { url: string };
+        fields: { name: string; value: string }[];
+        emojis: { name: string; image?: { url: string } }[];
+      };
+    }>(request, `${FEDERATION}/LookUpRemoteAccount`, { address: `@bob@${fediverse.host}` }, me);
     expect(found.account.avatar?.url).toMatch(/\/media\/link-image\//);
+    expect(found.account.header?.url).toMatch(/\/media\/link-image\//);
+    expect(found.account.fields).toEqual([
+      { name: "好きなもの", value: "夕焼け :sunset:" },
+      { name: "Web", value: "example.org" },
+    ]);
+    expect(found.account.emojis.map((emoji) => emoji.name)).toEqual(["sunset"]);
+    expect(found.account.emojis[0]?.image?.url).toMatch(/\/media\/link-image\//);
+    await expect(card.getByTestId("remote-fields")).toContainText("好きなもの");
     await expect(card.locator(`img[src*="${fediverse.host}"]`)).toHaveCount(0);
     // It can be reported like an account here.
     await card.getByRole("button", { name: "通報する" }).click();

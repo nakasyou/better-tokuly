@@ -209,6 +209,29 @@ message RemoteAccount {
   // Its avatar, served by this server (fetched from its server, re-encoded,
   // cached); unset when it has none.
   tokuly.common.v1.Image avatar = 11;
+  // Its header image, served by this server like the avatar; unset when it
+  // has none.
+  tokuly.common.v1.Image header = 12;
+  // Its profile fields (at most 16), plain text.
+  repeated RemoteProfileField fields = 13;
+  // The custom emoji its server gives for `:name:`s in its display name,
+  // profile text and fields (their pictures served by this server).
+  repeated RemoteEmoji emojis = 14;
+}
+
+// One profile field of an account elsewhere (a name and its value).
+message RemoteProfileField {
+  // At most 100 characters.
+  string name = 1;
+  // At most 500 characters; links in it are plain text.
+  string value = 2;
+}
+
+// A custom emoji of another server: drawn where `:name:` appears.
+message RemoteEmoji {
+  // The shortcode, without colons.
+  string name = 1;
+  tokuly.common.v1.Image image = 2;
 }
 
 message LookUpRemoteAccountRequest {

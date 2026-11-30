@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type Api, common, engagement, federation } from "@tokuly/api";
 import { federationKeys, followStateText, hostOfAddress } from "@tokuly/core/federation";
+import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,6 +11,7 @@ import { Avatar } from "#/components/avatar";
 import { Button } from "#/components/button";
 import { currentAccount, isActive } from "#/features/session/account";
 import { errorMessage } from "#/lib/errors";
+import { remoteEmojiText } from "./remote-emoji-text";
 
 const service = (from: Api) => from.service(federation.FederationService);
 
@@ -187,7 +189,7 @@ export function RemoteAccountView({
   const names = (
     <View className="min-w-0 flex-1">
       <Text className="font-black text-ink" numberOfLines={1}>
-        {account.displayName || account.address}
+        {remoteEmojiText(account.displayName || account.address, account.emojis, 16)}
         {account.bot ? `  🤖 ${t("account.bot")}` : ""}
       </Text>
       <Text className="text-sm text-ink-soft" numberOfLines={1}>
@@ -212,11 +214,38 @@ export function RemoteAccountView({
 
   return (
     <View testID="remote-account" className="gap-3 p-4">
+      {account.header?.url ? (
+        // Served by this server (the image proxy), like the avatar.
+        <Image
+          source={account.header.url}
+          contentFit="cover"
+          accessibilityIgnoresInvertColors
+          style={{ height: 112, borderRadius: 16 }}
+        />
+      ) : null}
       <View className="flex-row items-center gap-3">
         <Avatar user={asUser(account)} size="lg" />
         {names}
       </View>
-      {account.summary ? <Text className="text-sm text-ink">{account.summary}</Text> : null}
+      {account.summary ? (
+        <Text className="text-sm text-ink">
+          {remoteEmojiText(account.summary, account.emojis, 14)}
+        </Text>
+      ) : null}
+      {account.fields.length > 0 ? (
+        <View testID="remote-fields" className="gap-1.5 rounded-2xl bg-surface-2 px-3 py-2.5">
+          {account.fields.map((field, index) => (
+            <View key={index} className="flex-row gap-3">
+              <Text className="text-sm font-bold text-ink-soft">
+                {remoteEmojiText(field.name, account.emojis, 14)}
+              </Text>
+              <Text className="flex-1 text-sm text-ink">
+                {remoteEmojiText(field.value, account.emojis, 14)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       <View className="flex-row flex-wrap items-center gap-2">
         {followButton}
         {account.blocked ? (

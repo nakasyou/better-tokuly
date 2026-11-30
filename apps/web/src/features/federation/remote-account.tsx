@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { common, federation } from "@tokuly/api";
 import { followStateText, hostOfAddress } from "@tokuly/core/federation";
 import { Bot, ExternalLink, EyeOff, Globe } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import { ConfirmDialog } from "#/components/ui/confirm";
@@ -11,6 +11,7 @@ import { ReportDialog } from "#/features/engagement";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
 import { federationClient, federationKeys } from "./data";
+import { RemoteEmojiText } from "./remote-emoji-text";
 
 /** The first letter of an account elsewhere, where a picture would be (none is fetched). */
 export function RemoteInitial({
@@ -163,7 +164,7 @@ export function RemoteAccountCard({
 
   const name = (
     <span className="block truncate font-black">
-      {account.displayName || account.address}
+      <RemoteEmojiText text={account.displayName || account.address} emojis={account.emojis} />
       {account.bot && (
         <span className="ml-1.5 inline-flex items-center gap-0.5 align-middle text-xs font-bold text-ink-soft">
           <Bot className="size-3.5" aria-hidden />
@@ -192,6 +193,14 @@ export function RemoteAccountCard({
 
   return (
     <div className="flex flex-col gap-3" data-testid="remote-account">
+      {account.header?.url && (
+        // Served by this server (the image proxy), like the avatar.
+        <img
+          src={account.header.url}
+          alt=""
+          className="h-28 w-full rounded-2xl bg-surface-2 object-cover sm:h-36"
+        />
+      )}
       <div className="flex items-center gap-3">
         <RemoteInitial account={account} large />
         <div className="min-w-0 flex-1">
@@ -203,7 +212,26 @@ export function RemoteAccountCard({
         </div>
       </div>
       {account.summary && (
-        <p className="text-sm leading-relaxed whitespace-pre-line">{account.summary}</p>
+        <p className="text-sm leading-relaxed whitespace-pre-line">
+          <RemoteEmojiText text={account.summary} emojis={account.emojis} />
+        </p>
+      )}
+      {account.fields.length > 0 && (
+        <dl
+          data-testid="remote-fields"
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-2xl bg-surface-2 px-3 py-2.5 text-sm"
+        >
+          {account.fields.map((field, index) => (
+            <Fragment key={`${field.name}-${index}`}>
+              <dt className="font-bold text-ink-soft">
+                <RemoteEmojiText text={field.name} emojis={account.emojis} />
+              </dt>
+              <dd className="min-w-0 break-words">
+                <RemoteEmojiText text={field.value} emojis={account.emojis} />
+              </dd>
+            </Fragment>
+          ))}
+        </dl>
       )}
       <div className="flex flex-wrap items-center gap-2">
         {followButton}

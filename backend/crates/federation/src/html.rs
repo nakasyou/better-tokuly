@@ -22,6 +22,8 @@ use icu_properties::{CodePointSetData, props::BidiControl};
 use scraper::{Html, Node};
 use url::Url;
 
+use crate::notes::RemoteEmoji;
+
 /// One piece of a paragraph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
@@ -30,6 +32,12 @@ pub enum Inline {
     Link {
         url: String,
         label: String,
+    },
+    /// A custom emoji of the post's server ([`emojify`]): `:name:` in the
+    /// text, its picture at `url` there.
+    Emoji {
+        name: String,
+        url: String,
     },
 }
 
@@ -174,7 +182,7 @@ impl Builder {
             (Some((_, label)), _) => label.is_empty() && self.current.is_empty(),
             (None, None) => true,
             (None, Some(Inline::Text(text))) => text.is_empty() || text.ends_with('\n'),
-            (None, Some(Inline::Link { .. })) => false,
+            (None, Some(Inline::Link { .. } | Inline::Emoji { .. })) => false,
         }
     }
 
@@ -242,6 +250,7 @@ fn cap(paragraphs: Vec<Vec<Inline>>) -> Text {
             let len = match &piece {
                 Inline::Text(text) => text.chars().count(),
                 Inline::Link { label, url } => label.chars().count() + url.chars().count(),
+                Inline::Emoji { name, .. } => name.chars().count() + 2,
             };
             if len > left {
                 if let Inline::Text(text) = piece {
@@ -263,8 +272,9 @@ fn cap(paragraphs: Vec<Vec<Inline>>) -> Text {
             paragraph
                 .iter()
                 .map(|piece| match piece {
-                    Inline::Text(text) => text.as_str(),
-                    Inline::Link { label, .. } => label.as_str(),
+                    Inline::Text(text) => text.clone(),
+                    Inline::Link { label, .. } => label.clone(),
+                    Inline::Emoji { name, .. } => format!(":{name}:"),
                 })
                 .collect::<String>()
         })
@@ -282,6 +292,57 @@ pub fn read(html: &str) -> Text {
 /// showing where they go.
 pub fn read_post(html: &str, author_host: &str) -> Text {
     cap(paragraphs(html).into_iter().map(|paragraph| show_targets(paragraph, author_host)).collect())
+}
+
+/// The text with the `:name:`s of `emojis` (the post's own, from its `tag`)
+/// as emoji; any other colon stays text. The plain text keeps `:name:`.
+pub fn emojify(mut text: Text, emojis: &[RemoteEmoji]) -> Text {
+    if emojis.is_empty() {
+        return text;
+    }
+    for paragraph in &mut text.paragraphs {
+        *paragraph = std::mem::take(paragraph)
+            .into_iter()
+            .flat_map(|piece| match piece {
+                Inline::Text(text) => split_emojis(&text, emojis),
+                other => vec![other],
+            })
+            .collect();
+    }
+    text
+}
+
+fn split_emojis(text: &str, emojis: &[RemoteEmoji]) -> Vec<Inline> {
+    let mut out = Vec::new();
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(':') {
+        let after = &rest[start + 1..];
+        let found = after.find(':').and_then(|end| {
+            let name = &after[..end];
+            emojis.iter().find(|emoji| emoji.name == name).map(|emoji| (end, emoji))
+        });
+        match found {
+            Some((end, emoji)) => {
+                plain.push_str(&rest[..start]);
+                if !plain.is_empty() {
+                    out.push(Inline::Text(std::mem::take(&mut plain)));
+                }
+                out.push(Inline::Emoji { name: emoji.name.clone(), url: emoji.url.clone() });
+                rest = &after[end + 1..];
+            }
+            // Not an emoji: the colon is text, and the next one may open one.
+            None => {
+                plain.push_str(&rest[..=start]);
+                rest = after;
+            }
+        }
+    }
+    plain.push_str(rest);
+    if !plain.is_empty() {
+        out.push(Inline::Text(plain));
+    }
+    out
 }
 
 /// `host[:port]` of a URL.
@@ -423,6 +484,26 @@ pub fn excerpt(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_posts_own_emoji_are_drawn_and_nothing_else() {
+        let blob = RemoteEmoji { name: "blobcat".into(), url: "https://m.example/emoji/blobcat.png".into() };
+        let text = emojify(
+            read_post("<p>やっほー:blobcat: 12:30 :unknown: :blobcat::blobcat:</p>", "m.example"),
+            std::slice::from_ref(&blob),
+        );
+        let emoji = || Inline::Emoji { name: "blobcat".into(), url: blob.url.clone() };
+        assert_eq!(
+            text.paragraphs[0],
+            [Inline::Text("やっほー".into()), emoji(), Inline::Text(" 12:30 :unknown: ".into()), emoji(), emoji(),]
+        );
+        assert_eq!(text.plain, "やっほー:blobcat: 12:30 :unknown: :blobcat::blobcat:", "plain text keeps the codes");
+        // Without emoji of its own, a post's colons are text.
+        assert_eq!(
+            emojify(read_post("<p>:blobcat:</p>", "m.example"), &[]).paragraphs[0],
+            [Inline::Text(":blobcat:".into())]
+        );
+    }
 
     fn text(value: &str) -> Inline {
         Inline::Text(value.into())

@@ -38,14 +38,21 @@ pub struct BotPlan {
     pub my_answer: &'static str,
     /// The asker is its host or a co-host.
     pub hosting: bool,
-    /// Its host and co-hosts, any of whom may have written its title and
-    /// place: never sent, for their consent.
+    /// Everyone who ever wrote the title or the emoji: never sent, for their
+    /// consent.
     #[serde(skip)]
-    pub organizer_ids: Vec<Uuid>,
-    /// The title and the place left out: an organizer other than the asker
-    /// does not let AI services read their words.
+    pub title_authors: Vec<Uuid>,
+    /// Everyone who ever wrote the place's name or address: never sent, for
+    /// their consent.
+    #[serde(skip)]
+    pub place_authors: Vec<Uuid>,
+    /// The title and the emoji left out: someone who wrote them does not let
+    /// AI services read their words.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub details_withheld: bool,
+    pub title_withheld: bool,
+    /// The place left out, for the same reason.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub place_withheld: bool,
 }
 
 /// The person's plans, from the plans domain.
@@ -57,11 +64,11 @@ pub trait PersonalPlans: Send + Sync + 'static {
 }
 
 /// The bot's look at the asker's plans (`BOT_TOOL_PLANS`). A plan's title
-/// and place may have been written by any of its organizers (the host and
-/// the co-hosts, who can all edit them): they go to the AI service only when
-/// every organizer other than the asker allows AI use of their words, the
-/// same consent as for their messages (`Chat::ai_message_use_allowed`);
-/// otherwise only the time and the asker's part in it do.
+/// and its place are the words of whoever wrote them (the plans domain keeps
+/// each field's authors, former organizers too): each goes to the AI service
+/// only when everyone who wrote it, the asker aside, allows AI use of their
+/// words, the same consent as for their messages
+/// (`Chat::ai_message_use_allowed`); otherwise it is left out.
 #[derive(Clone)]
 pub(crate) struct PlansTool {
     plans: Arc<dyn PersonalPlans>,
@@ -90,7 +97,7 @@ impl Tool for PlansTool {
     fn description(&self) -> String {
         "The asker's own plans (予定) that are not over yet, and those that ended since yesterday, soonest first: \
          what, when (in the plan's time zone), where, the asker's answer and whether they host it. \
-         A plan marked details_withheld has no title or place: an organizer keeps their words from AI services. Use it when the \
+         A plan marked title_withheld or place_withheld lacks that field: someone who wrote it keeps their words from AI services. Use it when the \
          asker asks about their plans: when or where to meet, what is coming up. `now` is the current time in UTC."
             .to_owned()
     }
@@ -105,23 +112,28 @@ impl Tool for PlansTool {
             ToolUnavailable
         };
         let mut plans = self.plans.plans_for_assistant(self.asker).await.map_err(unavailable)?;
-        let mut others: Vec<Uuid> =
-            plans.iter().flat_map(|plan| plan.organizer_ids.iter().copied()).filter(|id| *id != self.asker).collect();
+        let mut others: Vec<Uuid> = plans
+            .iter()
+            .flat_map(|plan| plan.title_authors.iter().chain(&plan.place_authors).copied())
+            .filter(|id| *id != self.asker)
+            .collect();
         others.sort_unstable();
         others.dedup();
         let allowed = self.chat.ai_message_use_allowed(&others).await.map_err(unavailable)?;
+        // Words go only with the consent of everyone who wrote them, the asker aside.
+        let consented = |authors: &[Uuid]| {
+            authors.iter().filter(|id| **id != self.asker).all(|id| allowed.get(id).copied().unwrap_or(false))
+        };
         for plan in &mut plans {
-            let all_allow = plan
-                .organizer_ids
-                .iter()
-                .filter(|id| **id != self.asker)
-                .all(|id| allowed.get(id).copied().unwrap_or(false));
-            if !all_allow {
+            if !consented(&plan.title_authors) {
                 plan.title.clear();
                 plan.emoji.clear();
+                plan.title_withheld = true;
+            }
+            if !consented(&plan.place_authors) {
                 plan.place.clear();
                 plan.address.clear();
-                plan.details_withheld = true;
+                plan.place_withheld = true;
             }
         }
         let answer = serde_json::json!({

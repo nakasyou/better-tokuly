@@ -21,7 +21,7 @@ use tokuly_core::prelude::*;
 use tokuly_media::link_preview::image_proxy::{self, Kind};
 use tokuly_proto::{
     common::{Image, PageInfo},
-    federation::{RemoteAccount, RemoteFollowState},
+    federation::{RemoteAccount, RemoteEmoji, RemoteFollowState, RemoteProfileField},
 };
 
 use crate::{
@@ -38,12 +38,34 @@ const FOLLOW_CHANGES_PER_HOUR: u32 = 60;
 
 /// An account elsewhere as the owner of `user_id` sees it.
 fn account_view(core: &Core, actor: &RemoteActor, state: Option<&str>, blocked: bool) -> RemoteAccount {
+    // Through the image proxy: the other server never learns who looks.
+    let picture = |url: &str, kind: Kind| {
+        (!url.is_empty()).then(|| Image { url: image_proxy::proxy_url(core, kind, url), ..Default::default() })
+    };
     RemoteAccount {
         id: actor.id.to_string(),
-        // Through the image proxy: the other server never learns who looks.
-        avatar: (!actor.avatar_url.is_empty())
-            .then(|| Image { url: image_proxy::proxy_url(core, Kind::Icon, &actor.avatar_url), ..Default::default() })
-            .into(),
+        avatar: picture(&actor.avatar_url, Kind::Icon).into(),
+        header: picture(&actor.header_url, Kind::Image).into(),
+        fields: actor
+            .fields
+            .iter()
+            .map(|field| RemoteProfileField {
+                name: field.name.clone(),
+                value: field.value.clone(),
+                ..Default::default()
+            })
+            .collect(),
+        emojis: actor
+            .emojis
+            .iter()
+            .filter_map(|emoji| {
+                Some(RemoteEmoji {
+                    name: emoji.name.clone(),
+                    image: picture(&emoji.url, Kind::Icon)?.into(),
+                    ..Default::default()
+                })
+            })
+            .collect(),
         actor_url: actor.uri.clone(),
         address: actor.address(),
         display_name: actor.display_name.clone(),

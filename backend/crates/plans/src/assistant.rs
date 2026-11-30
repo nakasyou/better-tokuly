@@ -6,12 +6,12 @@
 //!
 //! Only what the person sees of their own plans, and of that only what
 //! answers "what, when, where": the title, the time, the place, their own
-//! answer and whether they organize it, and who organizes it: the host and
-//! the co-hosts, any of whom may have written the title and the place (for
-//! the caller to apply their consent). Not the other people in a plan
-//! (their names are theirs), nor descriptions, comments or checklists.
-//! Never a plan with an organizer in a block with the person, either way,
-//! even one they said "going" to.
+//! answer and whether they organize it, and, per field, everyone who ever
+//! wrote the title or the place (`title_authors`, `place_authors`; former
+//! organizers too), for the caller to apply their consent. Not the other
+//! people in a plan (their names are theirs), nor descriptions, comments or
+//! checklists. Never a plan with an organizer or an author in a block with
+//! the person, either way, even one they said "going" to.
 use chrono::{DateTime, NaiveDate, Utc};
 use tokuly_core::prelude::*;
 
@@ -79,6 +79,10 @@ pub struct AssistantPlan {
     pub hosting: bool,
     /// Its host and co-hosts (the person among them, when they are).
     pub organizer_ids: Vec<Uuid>,
+    /// Everyone who ever wrote the title or the emoji.
+    pub title_authors: Vec<Uuid>,
+    /// Everyone who ever wrote the place's name or address.
+    pub place_authors: Vec<Uuid>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -95,18 +99,20 @@ struct Row {
     place_address: String,
     rsvp: i16,
     organizer_ids: Vec<Uuid>,
+    title_authors: Vec<Uuid>,
+    place_authors: Vec<Uuid>,
 }
 
 impl Plans {
     /// `user_id`'s plans that are not over (and those that ended since
     /// yesterday), soonest first, the undecided ones last: the ones they are
-    /// in and did not decline, not cancelled or removed, not organized by
-    /// anyone in a block with them. At most [`ASSISTANT_PLANS`].
+    /// in and did not decline, not cancelled or removed, not organized or
+    /// written by anyone in a block with them. At most [`ASSISTANT_PLANS`].
     pub async fn plans_for_assistant(&self, user_id: Uuid) -> AppResult<Vec<AssistantPlan>> {
         let blocked = tokuly_social::graph::blocked_ids_either(&self.core, user_id).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT p.title, p.emoji, p.start_kind, p.start_at, p.end_at, p.start_date, p.end_date, p.time_zone,
-                    p.place_name, p.place_address, me.rsvp, o.organizer_ids
+                    p.place_name, p.place_address, me.rsvp, o.organizer_ids, p.title_authors, p.place_authors
              FROM plans p JOIN plan_participants me ON me.plan_id = p.id AND me.user_id = $1
              CROSS JOIN LATERAL (
                  SELECT array_agg(DISTINCT id) AS organizer_ids FROM (
@@ -117,7 +123,7 @@ impl Plans {
              ) o
              WHERE p.removed_at IS NULL AND p.status = 1 AND me.rsvp <> 4
                AND (p.over_at IS NULL OR p.over_at > now() - interval '1 day')
-               AND NOT (o.organizer_ids && $3::uuid[])
+               AND NOT (o.organizer_ids && $3::uuid[] OR p.title_authors && $3::uuid[] OR p.place_authors && $3::uuid[])
              ORDER BY p.sort_at NULLS LAST, p.id
              LIMIT $2",
         )
@@ -152,6 +158,8 @@ impl Row {
             answer,
             hosting: self.organizer_ids.contains(&user_id),
             organizer_ids: self.organizer_ids,
+            title_authors: self.title_authors,
+            place_authors: self.place_authors,
         }
     }
 }

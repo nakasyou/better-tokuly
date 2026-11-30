@@ -21,6 +21,7 @@ fn author(name: &str) -> RemoteAuthor {
         display_name: format!("{name} (remote)"),
         profile_url: format!("https://m.example/@{name}"),
         avatar_url: format!("https://files.m.example/avatars/{name}.png"),
+        emojis: Vec::new(),
     }
 }
 

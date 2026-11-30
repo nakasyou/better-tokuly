@@ -95,6 +95,11 @@ fn remote_author(author: &RemoteAuthor) -> tokuly_notes::remote::RemoteAuthor {
         display_name: author.display_name.clone(),
         profile_url: author.profile_url.clone(),
         avatar_url: author.avatar_url.clone(),
+        emojis: author
+            .emojis
+            .iter()
+            .map(|emoji| tokuly_notes::remote::RemoteEmoji { name: emoji.name.clone(), url: emoji.url.clone() })
+            .collect(),
     }
 }
 
@@ -114,6 +119,7 @@ fn remote_post(post: &RemotePost) -> tokuly_notes::remote::RemotePost {
                     .map(|piece| match piece {
                         Inline::Text(text) => RemoteInline::Text(text.clone()),
                         Inline::Link { url, label } => RemoteInline::Link { url: url.clone(), label: label.clone() },
+                        Inline::Emoji { name, url } => RemoteInline::Emoji { name: name.clone(), url: url.clone() },
                     })
                     .collect()
             })
@@ -445,8 +451,10 @@ impl PersonalPlans for PlansForTheBot {
                     PlanAnswer::Waitlisted => "waitlisted",
                 },
                 hosting: plan.hosting,
-                organizer_ids: plan.organizer_ids,
-                details_withheld: false,
+                title_authors: plan.title_authors,
+                place_authors: plan.place_authors,
+                title_withheld: false,
+                place_withheld: false,
             })
             .collect())
     }

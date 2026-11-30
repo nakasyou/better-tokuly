@@ -69,6 +69,16 @@ pub struct RemoteAuthor {
     pub profile_url: String,
     /// Its avatar's address on its server; empty for none.
     pub avatar_url: String,
+    /// The custom emoji its name uses.
+    pub emojis: Vec<RemoteEmoji>,
+}
+
+/// A custom emoji of another server (`Emoji` in a `tag`): its shortcode
+/// (without colons) and its picture's address there.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteEmoji {
+    pub name: String,
+    pub url: String,
 }
 
 /// A picture of a post from another server: its address there.

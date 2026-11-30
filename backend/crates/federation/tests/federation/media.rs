@@ -159,3 +159,40 @@ async fn nodeinfo_says_what_federation_shows_anyway() {
     assert_eq!(off.get("/.well-known/nodeinfo").await.status, 404);
     assert_eq!(off.get("/nodeinfo/2.1").await.status, 404);
 }
+
+#[tokio::test]
+async fn profiles_elsewhere_show_their_header_fields_and_emoji() {
+    let ctx = start().await;
+    let remote = Remote::start().await;
+    let yui = ctx.federating("yui").await;
+    remote.rename("eve", json!("eve"), json!("eve :wave:"));
+    let found = ctx.rpc("LookUpRemoteAccount", Some(&yui), json!({ "address": remote.actor("eve") })).await.unwrap();
+    let account = &found["account"];
+    assert_eq!(account["displayName"], "eve :wave:", "codes stay in the name; clients draw them");
+    proxied(&account["header"]["url"], &remote);
+    // Named fields only, plain: the link's text, never its markup.
+    assert_eq!(account["fields"], json!([{ "name": "好きなもの", "value": "猫 :wave:" }]));
+    // Only emoji with a shortcode an address can hold, their pictures proxied.
+    let emojis = account["emojis"].as_array().unwrap();
+    assert_eq!(emojis.len(), 1);
+    assert_eq!(emojis[0]["name"], "wave");
+    proxied(&emojis[0]["image"]["url"], &remote);
+
+    // A post's own emoji are drawn in its text; its author's name keeps theirs.
+    ctx.follow_accepted(&yui, &remote, "eve").await;
+    let mut note = remote.note("eve", "<p>こんにちは:blobcat:! 12:30 :wave:</p>");
+    note["tag"] = json!([
+        { "type": "Emoji", "name": ":blobcat:", "icon": { "type": "Image", "url": format!("http://{}/emoji/blobcat.png", remote.host()) } }
+    ]);
+    ctx.send(remote.signed("eve", "/ap/inbox", &remote.activity("eve", "Create", &note))).await;
+    let post = &ctx.timeline(&yui).await[0];
+    let inlines = &post["body"]["blocks"][0]["paragraph"]["inlines"];
+    assert_eq!(inlines[0]["text"], "こんにちは");
+    assert_eq!(inlines[1]["emoji"]["name"], "blobcat");
+    proxied(&inlines[1]["emoji"]["image"]["url"], &remote);
+    assert_eq!(inlines[2]["text"], "! 12:30 :wave:", "the post's tag has no :wave:");
+    assert_eq!(post["text"], "こんにちは:blobcat:! 12:30 :wave:");
+    let author_emojis = post["remote"]["authorEmojis"].as_array().unwrap();
+    assert_eq!(author_emojis[0]["name"], "wave");
+    proxied(&author_emojis[0]["image"]["url"], &remote);
+}

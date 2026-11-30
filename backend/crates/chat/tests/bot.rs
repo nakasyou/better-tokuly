@@ -519,8 +519,19 @@ impl tokuly_chat::PersonalPlans for FakePlans {
     }
 }
 
-/// A plan organized by `organizers` (its host and co-hosts); `hosting`: the asker is one of them.
-fn plan(title: &str, place: &str, organizers: &[&TestUser], hosting: bool) -> tokuly_chat::BotPlan {
+/// A plan whose title and place `authors` wrote; `hosting`: the asker organizes it.
+fn plan(title: &str, place: &str, authors: &[&TestUser], hosting: bool) -> tokuly_chat::BotPlan {
+    plan_by(title, place, authors, authors, hosting)
+}
+
+/// A plan whose title `title_authors` wrote and whose place `place_authors` did.
+fn plan_by(
+    title: &str,
+    place: &str,
+    title_authors: &[&TestUser],
+    place_authors: &[&TestUser],
+    hosting: bool,
+) -> tokuly_chat::BotPlan {
     tokuly_chat::BotPlan {
         title: title.into(),
         emoji: "🎤".into(),
@@ -529,8 +540,10 @@ fn plan(title: &str, place: &str, organizers: &[&TestUser], hosting: bool) -> to
         address: String::new(),
         my_answer: if hosting { "going" } else { "maybe" },
         hosting,
-        organizer_ids: organizers.iter().map(|user| user.id).collect(),
-        details_withheld: false,
+        title_authors: title_authors.iter().map(|user| user.id).collect(),
+        place_authors: place_authors.iter().map(|user| user.id).collect(),
+        title_withheld: false,
+        place_withheld: false,
     }
 }
 
@@ -574,6 +587,8 @@ async fn the_bot_looks_at_the_askers_plans_once_allowed_and_only_in_its_direct_c
         // A co-host who does not consent keeps the title and the place back, whoever else organizes it.
         plan("合同練習", "第二体育館", &[&hana, &ken], false),
         plan("みんなの打ち上げ", "駅前の焼肉屋", &[&taro, &ken], true),
+        // Per field: hana wrote the title, ken (a former co-host, say) fixed the place.
+        plan_by("駅伝の応援", "ken が直した集合場所", &[&hana], &[&hana, &ken], false),
     ])));
     let bot = bot_id(&ctx, &taro).await;
     let direct = open_bot(&ctx, &taro).await;
@@ -609,7 +624,9 @@ async fn the_bot_looks_at_the_askers_plans_once_allowed_and_only_in_its_direct_c
     for words in ["合同練習", "第二体育館", "みんなの打ち上げ", "駅前の焼肉屋"] {
         assert!(!sent.contains(words), "a co-host's consent is needed too: {words}");
     }
-    assert!(sent.contains("details_withheld") && sent.contains("maybe"), "the time and the asker's answer stay");
+    assert!(sent.contains("title_withheld") && sent.contains("maybe"), "the time and the asker's answer stay");
+    assert!(sent.contains("駅伝の応援"), "a field everyone who wrote it allows goes");
+    assert!(!sent.contains("ken が直した集合場所") && sent.contains("place_withheld"), "the other is left out");
     assert!(sent.contains("自分の勉強会") && sent.contains("図書館"));
 
     // In a group the answer would show everyone the asker's plans: no tool there.

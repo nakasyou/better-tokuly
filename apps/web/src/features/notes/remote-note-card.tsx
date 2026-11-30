@@ -5,6 +5,7 @@ import { ExternalLink, EyeOff, Flag, Globe, ImageIcon } from "lucide-react";
 import { useState } from "react";
 import { Avatar } from "#/components/ui/avatar";
 import { ReportDialog } from "#/features/engagement";
+import { RemoteEmojiText } from "#/features/federation/remote-emoji-text";
 import { cn } from "#/lib/cn";
 import { useTranslation } from "#/lib/use-translation";
 import { noteSubject } from "./note-actions";
@@ -47,7 +48,7 @@ export function RemoteNoteCard({ note, className }: { note: notes.Note; classNam
               params={{ address: origin.address }}
               className="max-w-[55%] shrink-0 truncate font-black hover:underline"
             >
-              {name}
+              <RemoteEmojiText text={name} emojis={origin.authorEmojis} />
             </Link>
             <span className="min-w-0 truncate text-sm text-ink-faint">{origin.address}</span>
             <span aria-hidden className="text-ink-faint">

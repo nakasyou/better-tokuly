@@ -28,7 +28,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use axum::http::uri::PathAndQuery;
 use webfinger_rs::{WebFingerRequest, WebFingerResponse};
 
-use crate::{Federation, as2, documents, html, keys, signatures};
+use crate::{Federation, RemoteEmoji, as2, documents, html, keys, signatures};
 
 /// The most read of another server's answer.
 const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -36,6 +36,14 @@ const FETCHES_PER_HOST_PER_MINUTE: u32 = 60;
 const FETCHES_PER_HOST_TOTAL: u32 = 600;
 /// Longest profile text kept from another server.
 const MAX_SUMMARY_CHARS: usize = 500;
+/// Profile fields kept of an actor, and the longest name and value.
+const MAX_FIELDS: usize = 16;
+const MAX_FIELD_NAME_CHARS: usize = 100;
+const MAX_FIELD_VALUE_CHARS: usize = 500;
+/// Custom emoji kept of one actor or post.
+pub(crate) const MAX_EMOJIS: usize = 64;
+/// The longest shortcode taken.
+const MAX_SHORTCODE_CHARS: usize = 64;
 /// What WebFinger requests ask for.
 const JRD: &str = "application/jrd+json, application/json";
 /// A cached actor is used for this long before it is fetched again.
@@ -90,11 +98,25 @@ pub struct RemoteActor {
     /// Its avatar's address (any host, checked as every URL from outside);
     /// empty for none. Clients get it only through the image proxy.
     pub avatar_url: String,
+    /// Its header image's address, the same way.
+    pub header_url: String,
+    /// Its profile fields (`PropertyValue`), plain.
+    pub fields: sqlx::types::Json<Vec<ProfileField>>,
+    /// The custom emoji its name, profile text and fields use.
+    pub emojis: sqlx::types::Json<Vec<RemoteEmoji>>,
     pub fetched_at: Time,
 }
 
+/// One profile field of an account elsewhere (Mastodon's `PropertyValue`):
+/// its name and value as plain text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProfileField {
+    pub name: String,
+    pub value: String,
+}
+
 pub(crate) const ACTOR_COLUMNS: &str = "id, uri, host, inbox, shared_inbox, key_id, public_key_pem, username, display_name, \
-     profile_url, summary, bot, avatar_url, fetched_at";
+     profile_url, summary, bot, avatar_url, header_url, fields, emojis, fetched_at";
 
 /// [`ACTOR_COLUMNS`] of the table aliased `alias`.
 pub(crate) fn prefixed_actor_columns(alias: &str) -> String {
@@ -120,8 +142,34 @@ impl RemoteActor {
             display_name: self.display_name.clone(),
             profile_url: self.profile_url.clone(),
             avatar_url: self.avatar_url.clone(),
+            emojis: self.emojis.0.clone(),
         }
     }
+}
+
+/// The custom emoji a `tag` names (`Emoji`, Mastodon's and Misskey's): a
+/// shortcode of letters, digits, `_`, `+` and `-` and a picture at a URL
+/// `checked` accepts; at most [`MAX_EMOJIS`], each name once.
+pub(crate) fn emojis_of(tag: &Value, checked: impl Fn(&str) -> Option<String>) -> Vec<RemoteEmoji> {
+    let mut emojis: Vec<RemoteEmoji> = Vec::new();
+    for item in as2::values(tag).into_iter().filter(|item| as2::has_type(item, "Emoji")) {
+        let Some((name, _)) = as2::text(item, "name") else { continue };
+        let name = name.trim().trim_matches(':');
+        let shortcode = !name.is_empty()
+            && name.len() <= MAX_SHORTCODE_CHARS
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-'));
+        let icon = as2::values(&item["icon"]).into_iter().next();
+        let url = icon.and_then(|icon| icon.as_str().or_else(|| as2::urls(icon).first().copied())).and_then(&checked);
+        if let (true, Some(url)) = (shortcode, url)
+            && !emojis.iter().any(|emoji| emoji.name == name)
+        {
+            emojis.push(RemoteEmoji { name: name.to_owned(), url });
+            if emojis.len() == MAX_EMOJIS {
+                break;
+            }
+        }
+    }
+    emojis
 }
 
 /// Who a fetch is counted against: an IPv4 address, or the /64 of an IPv6 one.
@@ -503,12 +551,27 @@ impl Federation {
             .unwrap_or_default();
         let name = Value::from(as2::text(actor, "name").map_or("", |(name, _)| name));
         // `icon` is an Image (its URLs as AS2 writes them), or its URL; the first one.
-        let avatar_url = as2::values(&actor["icon"])
-            .first()
-            .and_then(|icon| icon.as_str().or_else(|| as2::urls(icon).first().copied()))
-            .and_then(|url| self.check_remote_url(url).ok())
-            .map(|url| url.to_string())
-            .unwrap_or_default();
+        let checked = |url: &str| self.check_remote_url(url).ok().map(|url| url.to_string());
+        // `icon` and `image` are Images (their URLs as AS2 writes them), or URLs; the first one.
+        let picture = |property: &str| {
+            as2::values(&actor[property])
+                .first()
+                .and_then(|picture| picture.as_str().or_else(|| as2::urls(picture).first().copied()))
+                .and_then(checked)
+                .unwrap_or_default()
+        };
+        let (avatar_url, header_url) = (picture("icon"), picture("image"));
+        let fields = as2::values(&actor["attachment"])
+            .into_iter()
+            .filter(|item| as2::has_type(item, "PropertyValue"))
+            .filter_map(|item| {
+                let name = clean_text(as2::text(item, "name")?.0, MAX_FIELD_NAME_CHARS);
+                let value = html::plain(item["value"].as_str().unwrap_or_default(), MAX_FIELD_VALUE_CHARS);
+                (!name.is_empty()).then_some(ProfileField { name, value })
+            })
+            .take(MAX_FIELDS)
+            .collect();
+        let emojis = emojis_of(&actor["tag"], checked);
         Ok(RemoteActor {
             id: Uuid::nil(),
             uri,
@@ -524,6 +587,9 @@ impl Federation {
             summary: html::plain(as2::text(actor, "summary").map_or("", |(summary, _)| summary), MAX_SUMMARY_CHARS),
             bot: as2::type_among(actor, &["Service", "Application"]).is_some(),
             avatar_url,
+            header_url,
+            fields: sqlx::types::Json(fields),
+            emojis: sqlx::types::Json(emojis),
             fetched_at: chrono::Utc::now(),
         })
     }
@@ -533,11 +599,11 @@ impl Federation {
         self.seen(&actor.host).await?;
         Ok(sqlx::query_scalar(
             "INSERT INTO federation_remote_actors (uri, host, inbox, shared_inbox, key_id, public_key_pem, username, display_name,
-                                                   profile_url, summary, bot, fetched_at, avatar_url)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                                   profile_url, summary, bot, fetched_at, avatar_url, header_url, fields, emojis)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
              ON CONFLICT (uri) DO UPDATE SET host = $2, inbox = $3, shared_inbox = $4, key_id = $5, public_key_pem = $6,
                  username = $7, display_name = $8, profile_url = $9, summary = $10, bot = $11, fetched_at = $12,
-                 avatar_url = $13
+                 avatar_url = $13, header_url = $14, fields = $15, emojis = $16
              RETURNING id",
         )
         .bind(&actor.uri)
@@ -553,6 +619,9 @@ impl Federation {
         .bind(actor.bot)
         .bind(actor.fetched_at)
         .bind(&actor.avatar_url)
+        .bind(&actor.header_url)
+        .bind(&actor.fields)
+        .bind(&actor.emojis)
         .fetch_one(&self.core.db)
         .await?)
     }
@@ -571,6 +640,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn custom_emoji_are_read_by_their_rules() {
+        let https = |url: &str| url.starts_with("https://").then(|| url.to_owned());
+        let emoji =
+            |name: &str, url: &str| json!({ "type": "Emoji", "name": name, "icon": { "type": "Image", "url": url } });
+        let tag = json!([
+            emoji(":blobcat:", "https://m.example/e/blobcat.png"),
+            emoji("party_parrot", "https://m.example/e/parrot.gif"),
+            emoji(":blobcat:", "https://m.example/e/again.png"),
+            emoji(":two words:", "https://m.example/e/x.png"),
+            emoji(":ok:", "http://10.0.0.1/e/ok.png"),
+            { "type": "Mention", "name": "@a", "href": "https://m.example/users/a" },
+            { "type": "Emoji", "name": ":misskey+1:", "icon": "https://m.example/e/plus.png" },
+        ]);
+        let found = emojis_of(&tag, https);
+        let names: Vec<&str> = found.iter().map(|emoji| emoji.name.as_str()).collect();
+        assert_eq!(names, ["blobcat", "party_parrot", "misskey+1"], "valid shortcodes once, URLs that pass");
+        assert_eq!(found[0].url, "https://m.example/e/blobcat.png", "the first of a name stands");
+        let many: Vec<Value> = (0..100).map(|n| emoji(&format!(":e{n}:"), "https://m.example/e.png")).collect();
+        assert_eq!(emojis_of(&Value::Array(many), https).len(), MAX_EMOJIS);
+    }
 
     #[test]
     fn a_webfinger_answer_needs_no_subject() {

@@ -400,6 +400,7 @@ async fn known_and_read(ctx: &Ctx, user: &TestUser, host: &str, name: &str) -> S
         display_name: name.into(),
         profile_url: String::new(),
         avatar_url: String::new(),
+        emojis: Vec::new(),
     };
     tokuly_notes::remote::add_reader(&mut tx, user.id, &author).await.unwrap();
     tx.commit().await.unwrap();

@@ -1,8 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { notes } from "@tokuly/api";
 import { parseNoteText } from "@tokuly/core/notes";
+import { createContext, useContext } from "react";
 import { EmojiText } from "#/features/emoji";
 import { cn } from "#/lib/cn";
+
+/**
+ * Whether `:name:` in the text may be drawn with this server's emoji: not in a
+ * note from another server, where the same code means another emoji (its own
+ * come as `TextEmoji` with their pictures), and a local one would let anyone
+ * there borrow this server's.
+ */
+const LocalEmoji = createContext(true);
 
 /** Links are shown without their scheme and cut after this many characters. */
 const LINK_TEXT_MAX = 36;
@@ -114,10 +123,11 @@ function Inlines({ nodes, inLink }: { nodes: notes.TextInline[]; inLink?: boolea
 }
 
 function InlineNode({ node, inLink }: { node: notes.TextInline; inLink?: boolean }) {
+  const local = useContext(LocalEmoji);
   const value = node.inline;
   switch (value.case) {
     case "text":
-      return <EmojiText text={value.value} />;
+      return local ? <EmojiText text={value.value} /> : value.value;
     case "code":
       return (
         <code className="rounded-md bg-surface-2 px-1 py-0.5 font-mono text-[0.9em]">
@@ -182,8 +192,10 @@ function InlineNode({ node, inLink }: { node: notes.TextInline; inLink?: boolean
           className="inline-block h-[1.4em] w-auto align-[-0.3em]"
           loading="lazy"
         />
-      ) : (
+      ) : local ? (
         <EmojiText text={`:${emoji.name}:`} />
+      ) : (
+        `:${emoji.name}:`
       );
     }
     case "effect":
@@ -214,47 +226,49 @@ export function NoteRichText({
   note,
   className,
 }: {
-  note: Pick<notes.Note, "text" | "mentions" | "body">;
+  note: Pick<notes.Note, "text" | "mentions" | "body"> & { remote?: notes.Note["remote"] };
   className?: string;
 }) {
   const blocks = note.body?.blocks ?? [];
   if (blocks.length === 0) return <NoteText note={note} className={className} />;
   return (
-    <div className={cn("flex flex-col gap-2", className)}>
-      <style href="tokuly-note-effects" precedence="default">
-        {EFFECT_CSS}
-      </style>
-      {blocks.map((block, index) => {
-        const value = block.block;
-        switch (value.case) {
-          case "paragraph":
-            return <Paragraphs key={index} paragraphs={[value.value]} />;
-          case "quote":
-            return (
-              <blockquote key={index} className="border-l-4 border-line pl-3 text-ink-soft">
-                <Paragraphs paragraphs={value.value.paragraphs} />
-              </blockquote>
-            );
-          case "center":
-            return (
-              <div key={index} className="text-center">
-                <Paragraphs paragraphs={value.value.paragraphs} />
-              </div>
-            );
-          case "code":
-            return (
-              <pre
-                key={index}
-                data-language={value.value.language || undefined}
-                className="overflow-x-auto rounded-xl bg-surface-2 p-3 font-mono text-sm"
-              >
-                <code>{value.value.code}</code>
-              </pre>
-            );
-          default:
-            return null;
-        }
-      })}
-    </div>
+    <LocalEmoji.Provider value={!note.remote}>
+      <div className={cn("flex flex-col gap-2", className)}>
+        <style href="tokuly-note-effects" precedence="default">
+          {EFFECT_CSS}
+        </style>
+        {blocks.map((block, index) => {
+          const value = block.block;
+          switch (value.case) {
+            case "paragraph":
+              return <Paragraphs key={index} paragraphs={[value.value]} />;
+            case "quote":
+              return (
+                <blockquote key={index} className="border-l-4 border-line pl-3 text-ink-soft">
+                  <Paragraphs paragraphs={value.value.paragraphs} />
+                </blockquote>
+              );
+            case "center":
+              return (
+                <div key={index} className="text-center">
+                  <Paragraphs paragraphs={value.value.paragraphs} />
+                </div>
+              );
+            case "code":
+              return (
+                <pre
+                  key={index}
+                  data-language={value.value.language || undefined}
+                  className="overflow-x-auto rounded-xl bg-surface-2 p-3 font-mono text-sm"
+                >
+                  <code>{value.value.code}</code>
+                </pre>
+              );
+            default:
+              return null;
+          }
+        })}
+      </div>
+    </LocalEmoji.Provider>
   );
 }

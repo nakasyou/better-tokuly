@@ -465,7 +465,13 @@ impl Federation {
         let now = chrono::Utc::now();
         // Mastodon puts the content warning's line in `summary`.
         let content_warning = content_warning(object);
-        let text = html::read_post(as2::text(object, "content").map_or("", |(text, _)| text), &signer.host);
+        // Its own custom emoji (its `tag`), drawn where the text names them.
+        let emojis =
+            remote::emojis_of(&object["tag"], |url| self.check_remote_url(url).ok().map(|url| url.to_string()));
+        let text = html::emojify(
+            html::read_post(as2::text(object, "content").map_or("", |(text, _)| text), &signer.host),
+            &emojis,
+        );
         let url = self.original_url(signer, uri, object);
         let language = as2::language(object, "content")
             .map(|language| language.split('-').next().unwrap_or_default().to_ascii_lowercase())

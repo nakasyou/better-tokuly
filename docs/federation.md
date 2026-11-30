@@ -86,7 +86,10 @@ them, and only:
   address (or borrows one before an `@`) becomes the real one, and a link
   off the author's server, or to an internationalised name, is followed by
   its host as it is spelt (`xn--…`). Its original, linked from it, must be
-  on the author's server (its object ID otherwise);
+  on the author's server (its object ID otherwise). Its own custom emoji
+  (`Emoji` in its `tag`: a shortcode of letters, digits, `_ + -`, at most
+  64 of them) are drawn where the text names them, their pictures through
+  the image proxy;
 - with up to four of its pictures (attachments whose media type is an
   image, any `https` host the egress guard admits), their descriptions
   cleaned like display names (1500 characters) and their sizes as given.
@@ -114,8 +117,10 @@ removes all of them.
 
 Of an account elsewhere, a lookup (WebFinger on the address's host, through
 `webfinger-rs`, then its actor) keeps what its actor says (below), its
-profile text as plain text (500 characters), its avatar (`icon`, served
-through the proxy as above) and whether it is automated.
+profile text as plain text (500 characters), its avatar (`icon`) and header
+(`image`), served through the proxy as above, its profile fields
+(`PropertyValue`, at most 16, plain text), the custom emoji its name, text
+and fields use, and whether it is automated.
 
 ## Reporting an account elsewhere
 

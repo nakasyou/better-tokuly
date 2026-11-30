@@ -82,6 +82,11 @@ fn author(author: &RemoteAuthor) -> tokuly_notes::remote::RemoteAuthor {
         display_name: author.display_name.clone(),
         profile_url: author.profile_url.clone(),
         avatar_url: author.avatar_url.clone(),
+        emojis: author
+            .emojis
+            .iter()
+            .map(|emoji| tokuly_notes::remote::RemoteEmoji { name: emoji.name.clone(), url: emoji.url.clone() })
+            .collect(),
     }
 }
 
@@ -100,6 +105,7 @@ fn remote_post(post: &RemotePost) -> tokuly_notes::remote::RemotePost {
                     .map(|piece| match piece {
                         Inline::Text(text) => RemoteInline::Text(text.clone()),
                         Inline::Link { url, label } => RemoteInline::Link { url: url.clone(), label: label.clone() },
+                        Inline::Emoji { name, url } => RemoteInline::Emoji { name: name.clone(), url: url.clone() },
                     })
                     .collect()
             })
@@ -584,6 +590,16 @@ fn actor_document(remote: &Remote, name: &str, key: &SigningKey) -> impl IntoRes
             "url": format!("{}/@{name}", remote.state.base),
             "icon": { "type": "Image", "mediaType": "image/png", "url": format!("{}/avatars/{name}.png", remote.state.base) },
             "summary": "<p>Hello from <a href=\"https://example.org/\">elsewhere</a><script>alert(1)</script></p>",
+            "image": { "type": "Image", "mediaType": "image/jpeg", "url": format!("{}/headers/{name}.jpg", remote.state.base) },
+            "attachment": [
+                { "type": "PropertyValue", "name": "好きなもの", "value": "<a href=\"https://example.org/cats\">猫</a> :wave:" },
+                { "type": "PropertyValue", "name": "", "value": "名前のない項目" },
+                { "type": "Note", "content": "not a field" },
+            ],
+            "tag": [
+                { "type": "Emoji", "name": ":wave:", "icon": { "type": "Image", "url": format!("{}/emoji/wave.png", remote.state.base) } },
+                { "type": "Emoji", "name": ":bad name:", "icon": { "type": "Image", "url": format!("{}/emoji/bad.png", remote.state.base) } },
+            ],
             "publicKey": { "id": remote.key_id(name), "owner": actor, "publicKeyPem": key.public_key_pem().unwrap() },
         })
         .to_string(),

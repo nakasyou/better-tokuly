@@ -25,8 +25,8 @@ use tokuly_media::link_preview::image_proxy::{self, Kind};
 use tokuly_proto::{
     common::{Image, UserSummary, Visibility},
     notes::{
-        Note, RemoteImage as ProtoRemoteImage, RemoteOrigin, RichText, TextBlock, TextInline, TextLink, TextParagraph,
-        text_block::Block, text_inline::Inline,
+        Note, RemoteImage as ProtoRemoteImage, RemoteOrigin, RichText, TextBlock, TextEmoji, TextInline, TextLink,
+        TextParagraph, text_block::Block, text_inline::Inline,
     },
 };
 
@@ -46,6 +46,22 @@ pub struct RemoteAuthor {
     pub profile_url: String,
     /// Its avatar's address on its server; empty for none.
     pub avatar_url: String,
+    /// The custom emoji its name uses.
+    pub emojis: Vec<RemoteEmoji>,
+}
+
+/// A custom emoji of another server: its shortcode and its picture's
+/// address there, shown only through the image proxy.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteEmoji {
+    pub name: String,
+    pub url: String,
+}
+
+impl RemoteEmoji {
+    fn to_proto(&self, core: &Core) -> TextEmoji {
+        TextEmoji { name: self.name.clone(), image: proxied(core, &self.url, Kind::Icon).into(), ..Default::default() }
+    }
 }
 
 /// A picture of a post from another server: its address there, never shown
@@ -66,7 +82,22 @@ fn proxied(core: &Core, url: &str, kind: Kind) -> Option<Image> {
     (!url.is_empty()).then(|| Image { url: image_proxy::proxy_url(core, kind, url), ..Default::default() })
 }
 
-/// One piece of a paragraph: plain text, or an `http(s)` link.
+/// The stored text's custom emoji as clients get them: through the image
+/// proxy (the text keeps their addresses on the other server).
+fn proxied_emojis(core: &Core, mut body: RichText) -> RichText {
+    for block in &mut body.blocks {
+        let Some(Block::Paragraph(paragraph)) = &mut block.block else { continue };
+        for inline in &mut paragraph.inlines {
+            if let Some(Inline::Emoji(emoji)) = &mut inline.inline {
+                let original = emoji.image.as_option().map(|image| image.url.clone()).unwrap_or_default();
+                emoji.image = proxied(core, &original, Kind::Icon).into();
+            }
+        }
+    }
+    body
+}
+
+/// One piece of a paragraph: plain text, a custom emoji, or an `http(s)` link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteInline {
     /// Plain text; `\n` is a line break.
@@ -74,6 +105,11 @@ pub enum RemoteInline {
     Link {
         url: String,
         label: String,
+    },
+    /// A custom emoji of the post's server: `:name:`, its picture at `url` there.
+    Emoji {
+        name: String,
+        url: String,
     },
 }
 
@@ -113,6 +149,12 @@ fn rich_text(paragraphs: &[Vec<RemoteInline>]) -> RichText {
                 },
                 ..Default::default()
             })),
+            // Stored with its address there; [`RemoteRow::to_note`] hands it out proxied.
+            RemoteInline::Emoji { name, url } => Inline::Emoji(Box::new(TextEmoji {
+                name: name.clone(),
+                image: Image { url: url.clone(), ..Default::default() }.into(),
+                ..Default::default()
+            })),
         }),
         ..Default::default()
     };
@@ -134,8 +176,9 @@ fn rich_text(paragraphs: &[Vec<RemoteInline>]) -> RichText {
 /// The author's row, made or brought up to date.
 async fn author_id(tx: &mut PgConnection, author: &RemoteAuthor) -> AppResult<Uuid> {
     Ok(sqlx::query_scalar(
-        "INSERT INTO note_remote_authors (actor_uri, address, display_name, profile_url, avatar_url) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (actor_uri) DO UPDATE SET address = $2, display_name = $3, profile_url = $4, avatar_url = $5
+        "INSERT INTO note_remote_authors (actor_uri, address, display_name, profile_url, avatar_url, emojis)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (actor_uri) DO UPDATE SET address = $2, display_name = $3, profile_url = $4, avatar_url = $5, emojis = $6
          RETURNING id",
     )
     .bind(&author.actor_uri)
@@ -143,6 +186,7 @@ async fn author_id(tx: &mut PgConnection, author: &RemoteAuthor) -> AppResult<Uu
     .bind(&author.display_name)
     .bind(&author.profile_url)
     .bind(&author.avatar_url)
+    .bind(to_json(&author.emojis)?)
     .fetch_one(&mut *tx)
     .await?)
 }
@@ -298,10 +342,11 @@ pub(crate) struct RemoteRow {
     pub address: String,
     pub display_name: String,
     pub avatar_url: String,
+    pub emojis: serde_json::Value,
 }
 
 const REMOTE_COLUMNS: &str = "n.id, n.url, n.text, n.body, n.content_warning, n.content_warning_text, n.language, \
-     n.has_media, n.images, n.published_at, n.edited_at, a.actor_uri, a.address, a.display_name, a.avatar_url";
+     n.has_media, n.images, n.published_at, n.edited_at, a.actor_uri, a.address, a.display_name, a.avatar_url, a.emojis";
 
 impl RemoteRow {
     pub(crate) fn title(&self) -> String {
@@ -323,7 +368,8 @@ impl RemoteRow {
             }
             .into(),
             text: self.text.clone(),
-            body: serde_json::from_value::<RichText>(self.body.clone()).unwrap_or_default().into(),
+            body: proxied_emojis(core, serde_json::from_value::<RichText>(self.body.clone()).unwrap_or_default())
+                .into(),
             visibility: Visibility::VISIBILITY_PUBLIC.into(),
             content_warning: self.content_warning,
             content_warning_text: self.content_warning_text.clone(),
@@ -335,6 +381,11 @@ impl RemoteRow {
                 address: self.address.clone(),
                 url: self.url.clone(),
                 has_media: self.has_media,
+                author_emojis: serde_json::from_value::<Vec<RemoteEmoji>>(self.emojis.clone())
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|emoji| emoji.to_proto(core))
+                    .collect(),
                 images: images
                     .iter()
                     .filter_map(|image| {
