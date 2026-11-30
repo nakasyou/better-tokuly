@@ -14,9 +14,7 @@ env:
 - waitForAnimationToEnd
 
 # The picker in a chat and in the note composer (the catalogue of a fresh stack may be empty).
-- runFlow:
-    file: ../subflows/open-tab.yaml
-    env: { TAB: tab-chats }
+- tapOn: { id: "tab-chats" }
 - tapOn: { id: "${'conversation-' + output.friendName}" }
 - tapOn: { id: "composer-emoji" }
 - extendedWaitUntil:

@@ -11,6 +11,7 @@ import { Menu } from "#/components/ui/menu";
 import { EmptyState, Skeleton } from "#/components/ui/page";
 import { Tabs } from "#/components/ui/tabs";
 import { EmojiText } from "#/features/emoji";
+import { useLinkedMiniApp } from "#/features/miniapps";
 import { FreeFriendsStrip } from "#/features/plans";
 import { cn } from "#/lib/cn";
 import { useTranslation } from "#/lib/use-translation";
@@ -173,6 +174,7 @@ function ConversationRow({
   const actions = useConversationActions();
   const menu = useConversationMenu(conversation, onDialog);
   const typing = useTyping(conversation.id, myId);
+  const miniApp = useLinkedMiniApp(conversation.lastMessage);
   const viewer = conversation.viewer;
   const group = isGroup(conversation);
   const unread = viewer?.unreadCount ?? 0;
@@ -182,7 +184,7 @@ function ConversationRow({
     ? t("list.inCall")
     : typing.length > 0
       ? t("typing.short")
-      : previewText(conversation.lastMessage, myId, group);
+      : previewText(conversation.lastMessage, myId, group, miniApp);
 
   return (
     <div className="group relative">

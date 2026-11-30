@@ -304,7 +304,13 @@ async fn a_local_compatible_server_is_reached_through_the_allowance_with_plain_j
     let sent = stub.take();
     assert_eq!(sent.len(), 2);
     assert!(sent[0].1.get("response_format").is_some() && sent[1].1.get("response_format").is_none());
-    assert!(sent[1].1["messages"][0]["content"].as_str().unwrap().contains("JSON schema"));
+    // The system turn, as a string or as text parts.
+    let system = &sent[1].1["messages"][0]["content"];
+    let system = system
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| system.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect());
+    assert!(system.contains("JSON schema"));
     assert_eq!(sent[1].1["model"], "qwen3-8b");
     assert!(sent[1].0.get("authorization").is_none(), "no key, no header");
 

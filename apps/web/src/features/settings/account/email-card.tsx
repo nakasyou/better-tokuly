@@ -1,17 +1,18 @@
+import { useStore } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
 import type { identity } from "@tokuly/api";
-import { errorReason } from "@tokuly/api";
+import { currentPasswordRule, emailRule } from "@tokuly/core/session/rules";
 import { BadgeCheck, MailWarning } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import { Dialog } from "#/components/ui/dialog";
-import { TextField } from "#/components/ui/field";
+import { refuseFields, useAppForm } from "#/components/ui/form";
 import { accountClient, authClient } from "#/lib/api";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
 import { Group, StateChip } from "../shell/settings-page";
-import { PasswordField } from "./password-field";
+import { FormPasswordField } from "./password-field";
 
 /** The sign-in email: whether it is verified, sending the verification mail again, changing it. */
 export function EmailCard({ me }: { me: identity.Me }) {
@@ -87,6 +88,14 @@ export function EmailCard({ me }: { me: identity.Me }) {
   );
 }
 
+/** Which field a refusal of the server belongs under. */
+const EMAIL_FIELD_OF_REASON = {
+  INVALID_CREDENTIALS: "password",
+  EMAIL_INVALID: "email",
+  EMAIL_TAKEN: "email",
+  EMAIL_UNCHANGED: "email",
+} as const;
+
 function ChangeEmailDialog({
   me,
   onClose,
@@ -97,32 +106,23 @@ function ChangeEmailDialog({
   onRequested(email: string): void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<{ field: "email" | "password"; message: string } | null>(null);
-
-  const change = useMutation({
-    mutationFn: () =>
-      accountClient().changeEmail({ newEmail: email.trim(), currentPassword: password }),
-    onSuccess: () => {
-      toast.success(t("settings:account.email.changeSent"));
-      onRequested(email.trim().toLowerCase());
-    },
-    onError: (failure) => {
-      const reason = errorReason(failure);
-      if (reason === "INVALID_CREDENTIALS")
-        setError({ field: "password", message: t("settings:account.password.wrongCurrent") });
-      else if (reason?.startsWith("EMAIL_"))
-        setError({ field: "email", message: errorMessage(failure, { namespace: "settings" }) });
-      else toast.error(errorMessage(failure, { namespace: "settings" }));
+  const form = useAppForm({
+    defaultValues: { email: "", password: "" },
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        await accountClient().changeEmail({
+          newEmail: value.email.trim(),
+          currentPassword: value.password,
+        });
+        toast.success(t("settings:account.email.changeSent"));
+        onRequested(value.email.trim().toLowerCase());
+      } catch (failure) {
+        const text = refuseFields(formApi, failure, EMAIL_FIELD_OF_REASON, "settings");
+        if (text) toast.error(text);
+      }
     },
   });
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    change.mutate();
-  };
+  const sending = useStore(form.store, (state) => state.isSubmitting);
 
   return (
     <Dialog
@@ -131,41 +131,43 @@ function ChangeEmailDialog({
       title={t("settings:account.email.changeTitle")}
       description={t("settings:account.email.changeLead")}
     >
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <TextField
-          label={t("settings:account.email.newEmail")}
-          // Text with the e-mail keyboard: the browser's own check of `type="email"` refuses
-          // addresses the server takes (quoted local parts); the server's answer says what is wrong.
-          type="text"
-          inputMode="email"
-          autoCapitalize="none"
-          spellCheck={false}
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          error={error?.field === "email" ? error.message : undefined}
-          autoComplete="email"
-          autoFocus
-          required
-        />
-        {me.hasPassword && (
-          <PasswordField
-            label={t("settings:account.password.current")}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            error={error?.field === "password" ? error.message : undefined}
-            autoComplete="current-password"
-            required
-          />
-        )}
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose} disabled={change.isPending}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button type="submit" loading={change.isPending}>
-            {t("settings:account.email.changeSubmit")}
-          </Button>
-        </div>
-      </form>
+      <form.AppForm>
+        <form.Form className="flex flex-col gap-4">
+          <form.AppField name="email" validators={{ onChange: emailRule }}>
+            {(field) => (
+              <field.TextField
+                namespace="settings"
+                label={t("settings:account.email.newEmail")}
+                // Text with the e-mail keyboard: the browser's own check of `type="email"` refuses
+                // addresses the server takes; `emailRule` is the server's own.
+                type="text"
+                inputMode="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                autoComplete="email"
+                autoFocus
+              />
+            )}
+          </form.AppField>
+          {me.hasPassword && (
+            <form.AppField name="password" validators={{ onChange: currentPasswordRule }}>
+              {() => (
+                <FormPasswordField
+                  namespace="settings"
+                  label={t("settings:account.password.current")}
+                  autoComplete="current-password"
+                />
+              )}
+            </form.AppField>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose} disabled={sending}>
+              {t("common:actions.cancel")}
+            </Button>
+            <form.SubmitButton>{t("settings:account.email.changeSubmit")}</form.SubmitButton>
+          </div>
+        </form.Form>
+      </form.AppForm>
     </Dialog>
   );
 }

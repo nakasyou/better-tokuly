@@ -59,6 +59,7 @@ pub mod oauth_store;
 pub mod reference;
 pub mod scopes;
 pub mod secrets;
+mod sign_ins;
 mod tokens;
 mod transfers;
 mod usage;

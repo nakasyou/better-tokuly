@@ -1,0 +1,50 @@
+[
+  {
+    "endTime": "2023-08-27T12:30:00.000+09:00",
+    "startTime": "2023-08-27T11:00:00.000+09:00",
+    "visit": {
+      "hierarchyLevel": "0",
+      "topCandidate": {
+        "probability": "0.785181",
+        "semanticType": "Unknown",
+        "placeID": "ChIJ-fixture-sensoji",
+        "placeLocation": "geo:35.714765,139.796655"
+      },
+      "probability": "0.710000"
+    }
+  },
+  {
+    "endTime": "2023-08-27T13:00:00.000+09:00",
+    "startTime": "2023-08-27T12:30:00.000+09:00",
+    "activity": {
+      "probability": "0.95",
+      "end": "geo:35.710063,139.810700",
+      "topCandidate": { "type": "walking", "probability": "0.90" },
+      "distanceMeters": "1300.0",
+      "start": "geo:35.714765,139.796655"
+    }
+  },
+  {
+    "endTime": "2023-08-27T14:00:00.000+09:00",
+    "startTime": "2023-08-27T12:00:00.000+09:00",
+    "timelinePath": [
+      { "point": "geo:35.714000,139.800000", "durationMinutesOffsetFromStartTime": "40" },
+      { "point": "geo:35.712000,139.805000", "durationMinutesOffsetFromStartTime": "49" },
+      { "point": "geo:35.710063,139.810700", "durationMinutesOffsetFromStartTime": "60" }
+    ]
+  },
+  {
+    "endTime": "2023-08-28T10:00:00.000+09:00",
+    "startTime": "2023-08-28T08:30:00.000+09:00",
+    "activity": {
+      "start": "geo:35.549300,139.779800",
+      "end": "geo:42.775200,141.692400",
+      "topCandidate": { "type": "flying", "probability": "0.97" }
+    }
+  },
+  {
+    "endTime": "2023-09-02T23:00:00.000+09:00",
+    "startTime": "2023-08-27T09:00:00.000+09:00",
+    "timelineMemory": { "destinations": [{ "identifier": "ChIJ-fixture-sapporo" }], "distanceFromOriginKms": "830" }
+  }
+]

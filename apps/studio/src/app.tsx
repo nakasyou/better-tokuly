@@ -3,11 +3,12 @@ import type { SessionState, video } from "@tokuly/api";
 import { liveKeys } from "@tokuly/core/live";
 import { rereadOnWelcome } from "@tokuly/core/query";
 import { videoKeys } from "@tokuly/core/video/keys";
-import { Layers, LogOut, Radio } from "lucide-react";
+import { Layers, LogOut, Radio, ShieldCheck } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "#/components/button";
 import { followOwnStreams } from "#/features/chat/room";
+import { ModerationView } from "#/features/moderation/moderation-view";
 import { OverlaysView } from "#/features/overlays/overlays-view";
 import { ServerScreen } from "#/features/server/server-screen";
 import { SignInScreen } from "#/features/session/sign-in-screen";
@@ -52,7 +53,7 @@ function Studio({ name }: { name: string }) {
   const [channelId, setChannelId] = useState("");
   const [streamId, setStreamId] = useState("");
   const [creating, setCreating] = useState(false);
-  const [view, setView] = useState<"streams" | "overlays">("streams");
+  const [view, setView] = useState<"streams" | "overlays" | "moderation">("streams");
 
   useEffect(() => {
     const offOwn = followOwnStreams(queryClient);
@@ -85,6 +86,7 @@ function Studio({ name }: { name: string }) {
             [
               ["streams", <Radio key="streams" />, t("streams.title")],
               ["overlays", <Layers key="overlays" />, t("live:overlays.title")],
+              ["moderation", <ShieldCheck key="moderation" />, t("live:moderation.title")],
             ] as const
           ).map(([name, icon, label]) => (
             <button
@@ -138,6 +140,8 @@ function Studio({ name }: { name: string }) {
         <NoChannel />
       ) : view === "overlays" ? (
         <OverlaysView key={channel.summary.id} channelId={channel.summary.id} />
+      ) : view === "moderation" ? (
+        <ModerationView key={channel.summary.id} channelId={channel.summary.id} />
       ) : (
         <div className="flex min-h-0 flex-1">
           <aside className="flex w-72 shrink-0 flex-col border-r-2 border-line p-3">

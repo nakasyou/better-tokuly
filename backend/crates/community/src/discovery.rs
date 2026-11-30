@@ -6,7 +6,7 @@ use std::time::Duration;
 use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
-use tokuly_core::prelude::*;
+use tokuly_core::{db, prelude::*};
 use tokuly_proto::{
     common::PageInfo,
     community::{
@@ -22,7 +22,7 @@ use crate::{
     Community as Domain,
     access::Caller,
     model::{CommunityRow, community_columns},
-    text, validate,
+    validate,
 };
 
 /// Tags kept per category in the popular-tags cache.
@@ -86,7 +86,7 @@ impl Domain {
             query.push(" AND c.language = ").push_bind(filter.language.clone());
         }
         if !filter.query.is_empty() {
-            let pattern = text::like_pattern(&filter.query);
+            let pattern = db::like_contains(&filter.query);
             query
                 .push(" AND (c.name ILIKE ")
                 .push_bind(pattern.clone())

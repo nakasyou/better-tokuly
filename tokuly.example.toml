@@ -457,6 +457,11 @@
 # (TOKULY_MEDIA_MAX_FILE_MB; console; applies at once)
 # max_file_mb = 100
 
+# Largest location history to import (a Takeout ZIP, a Timeline JSON
+# or a GPX file; geo reads it once and deletes it).
+# (TOKULY_MEDIA_MAX_LOCATION_IMPORT_MB; console; applies at once)
+# max_location_import_mb = 512
+
 # Files up to this size are uploaded with one PUT; larger ones in parts.
 # (TOKULY_MEDIA_MULTIPART_THRESHOLD_MB; console; restart: api, worker)
 # multipart_threshold_mb = 16

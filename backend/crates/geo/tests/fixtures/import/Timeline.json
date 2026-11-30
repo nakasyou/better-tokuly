@@ -1,0 +1,66 @@
+{
+  "semanticSegments": [
+    {
+      "startTime": "2024-06-15T09:00:00.000+09:00",
+      "endTime": "2024-06-15T10:30:00.000+09:00",
+      "startTimeTimezoneUtcOffsetMinutes": 540,
+      "visit": {
+        "hierarchyLevel": 0,
+        "probability": 0.9,
+        "topCandidate": {
+          "placeId": "ChIJ-fixture-ueno-park",
+          "semanticType": "UNKNOWN",
+          "probability": 0.8,
+          "placeLocation": { "latLng": "35.714765°, 139.774500°" }
+        }
+      }
+    },
+    {
+      "startTime": "2024-06-15T10:30:00.000+09:00",
+      "endTime": "2024-06-15T11:00:00.000+09:00",
+      "activity": {
+        "start": { "latLng": "35.714765°, 139.774500°" },
+        "end": { "latLng": "35.714765°, 139.796655°" },
+        "distanceMeters": 2000.0,
+        "topCandidate": { "type": "WALKING", "probability": 0.9 }
+      }
+    },
+    {
+      "startTime": "2024-06-15T10:00:00.000+09:00",
+      "endTime": "2024-06-15T12:00:00.000+09:00",
+      "timelinePath": [
+        { "point": "35.714765°, 139.780000°", "time": "2024-06-15T10:35:00.000+09:00" },
+        { "point": "35.714765°, 139.790000°", "time": "2024-06-15T10:40:00.000+09:00" }
+      ]
+    },
+    {
+      "startTime": "2024-06-16T09:00:00.000+09:00",
+      "endTime": "2024-06-16T10:30:00.000+09:00",
+      "activity": {
+        "start": { "latLng": "35.549300°, 139.779800°" },
+        "end": { "latLng": "42.775200°, 141.692400°" },
+        "topCandidate": { "type": "FLYING", "probability": 0.95 }
+      }
+    }
+  ],
+  "rawSignals": [
+    {
+      "position": {
+        "LatLng": "35.681236°, 139.767125°",
+        "accuracyMeters": 12,
+        "altitudeMeters": 40.0,
+        "source": "WIFI",
+        "timestamp": "2024-06-15T08:00:00.000+09:00",
+        "speedMetersPerSecond": 0.0
+      }
+    },
+    { "wifiScan": { "deliveryTime": "2024-06-15T08:00:00.000+09:00", "devicesRecords": [{ "mac": 123456789012, "rawRssi": -60 }] } },
+    { "activityRecord": { "probableActivities": [{ "type": "STILL", "confidence": 0.9 }], "timestamp": "2024-06-15T08:00:00.000+09:00" } }
+  ],
+  "userLocationProfile": {
+    "frequentPlaces": [
+      { "placeId": "ChIJ-fixture-home", "placeLocation": "35.714765°, 139.774500°", "label": "HOME" },
+      { "placeId": "ChIJ-fixture-work", "placeLocation": "35.681236°, 139.767125°", "label": "WORK" }
+    ]
+  }
+}

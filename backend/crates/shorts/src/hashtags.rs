@@ -6,6 +6,7 @@
 //! anywhere. Trending is computed by the ranking worker
 //! ([`refresh_trending`]).
 use tokuly_core::{
+    db,
     outbound::{self, SearchDoc},
     prelude::*,
 };
@@ -17,9 +18,7 @@ use tokuly_proto::{
 use crate::{
     access::{self, Viewer},
     shorts::{ShortRow, short_columns},
-    snapshot,
-    sounds::like_literal,
-    text,
+    snapshot, text,
 };
 
 /// How many hashtags trend at a time.
@@ -127,7 +126,7 @@ pub async fn suggest(core: &Core, prefix: &str, limit: i64) -> AppResult<Vec<Has
         "SELECT {HASHTAG_COLUMNS} FROM short_hashtags h WHERE h.tag LIKE $1 AND h.use_count > 0
          ORDER BY h.use_count DESC, h.tag LIMIT $2"
     )))
-    .bind(format!("{}%", like_literal(prefix)))
+    .bind(db::like_prefix(prefix))
     .bind(limit)
     .fetch_all(&core.db)
     .await?)

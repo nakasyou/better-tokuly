@@ -121,6 +121,11 @@ enum AssetPurpose {
   // A selfie reaction to a moment (RealMoji): a still image, small
   // (`TOKULY_MEDIA_MAX_EMOJI_MB`), rendered up to 256 px.
   ASSET_PURPOSE_REALMOJI = 26;
+  // Location history to import (tokuly.geo.v1.ImportService): a Google
+  // Takeout ZIP, a Google Maps Timeline JSON or a GPX file, at most
+  // `TOKULY_MEDIA_MAX_LOCATION_IMPORT_MB`. Private and stored untouched;
+  // geo deletes it once it has been read.
+  ASSET_PURPOSE_LOCATION_IMPORT = 27;
 }
 
 // What the uploaded bytes turned out to be (detected, never taken from the client).

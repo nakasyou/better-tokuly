@@ -195,6 +195,7 @@ rows, link preview cache rows (30 days) and cached preview pictures (a day).
 | `TOKULY_MEDIA_MAX_SHORT_MB` | 1024 | shorts |
 | `TOKULY_MEDIA_MAX_AUDIO_MB` | 25 | voice messages |
 | `TOKULY_MEDIA_MAX_FILE_MB` | 100 | chat file attachments (subtitles and dotLottie stamps: 2 MB, fixed) |
+| `TOKULY_MEDIA_MAX_LOCATION_IMPORT_MB` | 512 | location history to import (`LOCATION_IMPORT`: a Takeout ZIP, a Timeline JSON or a GPX file) |
 | `TOKULY_MEDIA_MULTIPART_THRESHOLD_MB` | 16 | larger uploads are multipart |
 | `TOKULY_MEDIA_PART_SIZE_MB` | 16 | multipart part size (≥ 5; grows automatically past 10 000 parts) |
 | `TOKULY_MEDIA_UPLOAD_TTL_HOURS` | 24 | unfinished uploads are discarded after this |

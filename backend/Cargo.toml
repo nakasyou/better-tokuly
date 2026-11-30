@@ -230,8 +230,12 @@ thumbhash = "0.1"
 tempfile = "3.27"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls", "ring", "webpki-roots", "smtp-transport", "builder", "hostname"] }
 infer = "0.22"
-# ZIP archives: emoji packs, dotLottie stamps.
+# ZIP archives: emoji packs, dotLottie stamps, Takeout exports.
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# GPX tracks and waypoints (geo's location history import).
+gpx = "0.10"
+# The times of GPX points (what the gpx crate gives them in).
+time = { version = "0.3", default-features = false }
 # Mail templates, HTML escaped by default.
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
 # Snapshot tests (rendered mails).

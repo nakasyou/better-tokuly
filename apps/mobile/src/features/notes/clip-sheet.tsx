@@ -1,10 +1,10 @@
 import { Check, Plus } from "lucide-react-native";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { Button } from "#/components/button";
 import { Spinner } from "#/components/page";
+import { Sheet } from "#/components/sheet";
 import { useTheme } from "#/lib/theme";
 import { useClipNote, useNewClip } from "./actions";
 import { useClips } from "./data";
@@ -16,7 +16,6 @@ const CLIP_NAME_MAX = 50;
 export function ClipSheet({ noteId, onClose }: { noteId: string; onClose(): void }) {
   const { t } = useTranslation("clips");
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const clips = useClips(noteId);
   const toggle = useClipNote();
   const create = useNewClip();
@@ -25,13 +24,8 @@ export function ClipSheet({ noteId, onClose }: { noteId: string; onClose(): void
   const list = clips.data?.pages.flatMap((page) => page.clips) ?? [];
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityRole="none" className="flex-1 bg-black/40" onPress={onClose} />
-      <View
-        testID="clip-sheet"
-        className="max-h-[70%] gap-3 rounded-t-3xl bg-surface px-4 pt-4"
-        style={{ paddingBottom: insets.bottom + 12 }}
-      >
+    <Sheet visible onClose={onClose} testID="clip-sheet">
+      <View className="flex-shrink gap-3 px-2 pt-1">
         <Text className="text-center text-base font-black text-ink">{t("sheet.title")}</Text>
         <ScrollView contentContainerClassName="gap-1" keyboardShouldPersistTaps="handled">
           {clips.isPending ? (
@@ -85,6 +79,6 @@ export function ClipSheet({ noteId, onClose }: { noteId: string; onClose(): void
           </Button>
         </View>
       </View>
-    </Modal>
+    </Sheet>
   );
 }

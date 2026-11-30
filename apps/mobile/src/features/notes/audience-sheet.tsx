@@ -7,9 +7,9 @@ import {
 } from "@tokuly/core/notes";
 import { Check } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { Button } from "#/components/button";
+import { Sheet } from "#/components/sheet";
 import { useTheme } from "#/lib/theme";
 import { useCustomCircles, useDirectCandidates } from "./data";
 
@@ -40,7 +40,6 @@ export function AudienceSheet({
 }) {
   const { t } = useTranslation("notes");
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const circles = useCustomCircles(true);
   const current = value ? audienceOption(value) : undefined;
   const direct = current?.key === "direct";
@@ -76,13 +75,8 @@ export function AudienceSheet({
   const selectedId = current?.key === "circle" ? `circle:${value?.circleId}` : current?.key;
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityRole="none" className="flex-1 bg-black/40" onPress={onClose} />
-      <View
-        testID="audience-sheet"
-        className="max-h-[80%] gap-3 rounded-t-3xl bg-surface px-4 pt-4"
-        style={{ paddingBottom: insets.bottom + 12 }}
-      >
+    <Sheet visible onClose={onClose} testID="audience-sheet">
+      <View className="flex-shrink gap-3 px-2 pt-1">
         <Text className="text-center text-base font-black text-ink">{t("visibility.title")}</Text>
         {minRank > 0 && (
           <Text className="text-center text-xs text-ink-soft">{t("visibility.replyHint")}</Text>
@@ -157,6 +151,6 @@ export function AudienceSheet({
           {t("visibility.done")}
         </Button>
       </View>
-    </Modal>
+    </Sheet>
   );
 }

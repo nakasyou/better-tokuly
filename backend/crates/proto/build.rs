@@ -11,18 +11,19 @@
 //! Only the enabled packages are inputs of the build: editing a `.proto` of
 //! a package nobody in a build uses recompiles nothing in that build.
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     env,
     path::{Path, PathBuf},
     process::Command,
 };
 
-use buffa::Message as _;
+use buffa::{ExtensionSet as _, Message as _};
 use buffa_codegen::generated::{
     compiler::CodeGeneratorRequest,
     descriptor::{DescriptorProto, FileDescriptorProto, FileDescriptorSet},
 };
 use protoc_gen_protovalidate_buffa::{emit, scan};
+use protovalidate_buffa_protos::buf::validate::__buffa::ext::{FIELD, MESSAGE, ONEOF};
 
 /// Features of this crate that are not proto packages.
 const OTHER_FEATURES: &[&str] = &["client"];
@@ -109,6 +110,7 @@ fn main() {
         std::fs::write(out_dir.join("_tokuly.rs"), "").expect("cannot write to OUT_DIR");
         std::fs::write(out_dir.join("tokuly_descriptor.bin"), "").expect("cannot write to OUT_DIR");
         std::fs::write(out_dir.join("_validate.rs"), "").expect("cannot write to OUT_DIR");
+        std::fs::write(out_dir.join("accepted.txt"), "").expect("cannot write to OUT_DIR");
         return;
     }
 
@@ -142,34 +144,51 @@ fn main() {
     validators(&descriptor, &files, &out_dir);
 }
 
-/// Writes `Validate` impls for every message an RPC of these files takes,
-/// directly or inside another message (responses are never validated), one
+/// Writes the `Validate` impls `#[connect_impl]` calls on the requests of the
+/// services that have rules (in a file that imports `buf/validate`), one
 /// `<package>.validate.rs` per package, and `_validate.rs`, which puts each
-/// of them next to its package's messages.
+/// of them next to its package's messages. Responses are never validated.
+///
+/// A message with a rule in it or below it gets a validator from
+/// protovalidate-buffa, and so does every message it holds, since that
+/// validator calls theirs. The other requests have nothing to check: their
+/// views get an impl that accepts them, and no validator is compiled for
+/// them or for what they hold.
 fn validators(descriptor: &Path, files: &[String], out_dir: &Path) {
     let bytes = std::fs::read(descriptor).expect("cannot read the descriptor set");
     let set = FileDescriptorSet::decode_from_slice(&bytes).expect("invalid descriptor set");
-    let inputs = request_messages(&set.file, files);
+    let Requests { checked, accepted } = Requests::of(&set.file, files);
     let request = CodeGeneratorRequest { file_to_generate: files.to_vec(), proto_file: set.file, ..Default::default() };
     let mut messages = scan::gather(&request).expect("cannot read the buf.validate rules");
-    messages.retain(|message| inputs.contains(&message.proto_name));
+    messages.retain(|message| checked.contains(&message.proto_name));
     let options = emit::Options { packaging: false, file_per_package: true, ..Default::default() };
     let generated = emit::render_with_options(&messages, &options).expect("validator generation failed");
 
-    // package (`tokuly.notify.v1`) -> its file
-    let mut packages = BTreeMap::new();
+    // package (`tokuly.notify.v1`) -> the source of its validators
+    let mut packages: BTreeMap<String, String> = BTreeMap::new();
     for file in generated {
         let (Some(name), Some(content)) = (file.name, file.content) else { continue };
-        std::fs::write(out_dir.join(&name), content).expect("cannot write to OUT_DIR");
         let package = name.strip_suffix(".validate.rs").expect("a validator file").to_owned();
-        packages.insert(package, name);
+        packages.insert(package, content);
+    }
+    for (package, message) in &accepted {
+        let source = packages.entry(package.clone()).or_insert_with(|| "use super::*;\n".to_owned());
+        source.push_str(&format!(
+            "impl ::protovalidate_buffa::Validate for __buffa::view::{message}View<'_> {{\n    fn validate(&self) -> ::core::result::Result<(), ::protovalidate_buffa::ValidationError> {{\n        Ok(())\n    }}\n}}\n"
+        ));
+    }
+    // For `tokuly-proto`'s tests, which check that none of them has a rule.
+    let names: String = accepted.iter().map(|(package, message)| format!("{package}.{message}\n")).collect();
+    std::fs::write(out_dir.join("accepted.txt"), names).expect("cannot write to OUT_DIR");
+    for (package, source) in &packages {
+        std::fs::write(out_dir.join(format!("{package}.validate.rs")), source).expect("cannot write to OUT_DIR");
     }
     let modules: String = packages
-        .iter()
-        .map(|(package, file)| {
+        .keys()
+        .map(|package| {
             let path = package.replace('.', "::");
             format!(
-                "#[allow(unused_imports)]\npub mod {module} {{\n    use crate::{{tokuly, {path}::*}};\n    include!(concat!(env!(\"OUT_DIR\"), \"/{file}\"));\n}}\n",
+                "#[allow(unused_imports)]\npub mod {module} {{\n    use crate::{{tokuly, {path}::*}};\n    include!(concat!(env!(\"OUT_DIR\"), \"/{package}.validate.rs\"));\n}}\n",
                 module = package.replace('.', "_"),
             )
         })
@@ -177,40 +196,104 @@ fn validators(descriptor: &Path, files: &[String], out_dir: &Path) {
     std::fs::write(out_dir.join("_validate.rs"), modules).expect("cannot write to OUT_DIR");
 }
 
-/// Full names (`tokuly.notify.v1.MarkReadRequest`) of the RPC inputs of
-/// `files` and of every message reachable from their fields.
-fn request_messages(all: &[FileDescriptorProto], files: &[String]) -> HashSet<String> {
-    let mut messages: BTreeMap<String, &DescriptorProto> = BTreeMap::new();
-    fn collect<'a>(prefix: &str, list: &'a [DescriptorProto], into: &mut BTreeMap<String, &'a DescriptorProto>) {
-        for message in list {
-            let name = format!("{prefix}.{}", message.name.as_deref().unwrap_or_default());
-            collect(&name, &message.nested_type, into);
-            into.insert(name, message);
-        }
-    }
-    for file in all {
-        collect(file.package.as_deref().unwrap_or_default(), &file.message_type, &mut messages);
-    }
+/// The messages of the requests to validate (full names, `tokuly.notify.v1.MarkReadRequest`).
+struct Requests {
+    /// Messages with a rule in them or in a message below them, and every
+    /// message they hold.
+    checked: HashSet<String>,
+    /// The other requests, as (package, message): nothing in them to check.
+    accepted: BTreeSet<(String, String)>,
+}
 
-    let mut pending: Vec<String> = all
-        .iter()
-        .filter(|file| files.iter().any(|name| file.name.as_deref() == Some(name.as_str())))
-        .flat_map(|file| &file.service)
-        .flat_map(|service| &service.method)
-        .filter_map(|method| method.input_type.as_deref())
-        .map(|name| name.trim_start_matches('.').to_owned())
-        .collect();
-    let mut reachable = HashSet::new();
-    while let Some(name) = pending.pop() {
-        if !reachable.insert(name.clone()) {
-            continue;
-        }
-        let Some(message) = messages.get(&name) else { continue };
-        for field in &message.field {
-            if let Some(type_name) = field.type_name.as_deref() {
-                pending.push(type_name.trim_start_matches('.').to_owned());
+impl Requests {
+    fn of(all: &[FileDescriptorProto], files: &[String]) -> Self {
+        let mut messages: BTreeMap<String, &DescriptorProto> = BTreeMap::new();
+        fn collect<'a>(prefix: &str, list: &'a [DescriptorProto], into: &mut BTreeMap<String, &'a DescriptorProto>) {
+            for message in list {
+                let name = format!("{prefix}.{}", message.name.as_deref().unwrap_or_default());
+                collect(&name, &message.nested_type, into);
+                into.insert(name, message);
             }
         }
+        for file in all {
+            collect(file.package.as_deref().unwrap_or_default(), &file.message_type, &mut messages);
+        }
+        // The messages a message holds, in fields, lists, map values and oneofs.
+        let held = |name: &str| -> Vec<String> {
+            let fields = messages.get(name).map(|message| message.field.as_slice()).unwrap_or_default();
+            fields
+                .iter()
+                .filter_map(|field| field.type_name.as_deref())
+                .map(|t| t.trim_start_matches('.').to_owned())
+                .collect()
+        };
+
+        // (package, input) of every RPC of a file with rules.
+        let inputs: Vec<(String, String)> = all
+            .iter()
+            .filter(|file| files.iter().any(|name| file.name.as_deref() == Some(name.as_str())))
+            .filter(|file| file.dependency.iter().any(|d| d == "buf/validate/validate.proto"))
+            .flat_map(|file| {
+                let package = file.package.clone().unwrap_or_default();
+                let methods = file.service.iter().flat_map(|service| &service.method);
+                methods.filter_map(move |method| {
+                    Some((package.clone(), method.input_type.as_deref()?.trim_start_matches('.').to_owned()))
+                })
+            })
+            .collect();
+        let reachable = closure(inputs.iter().map(|(_, name)| name.clone()), &held);
+
+        // A message is checked when it has a rule, or holds a checked message.
+        let mut checked: HashSet<String> = reachable
+            .iter()
+            .filter(|name| messages.get(name.as_str()).is_some_and(|m| has_rules(m)))
+            .cloned()
+            .collect();
+        loop {
+            let more: Vec<String> = reachable
+                .iter()
+                .filter(|name| !checked.contains(*name) && held(name).iter().any(|inner| checked.contains(inner)))
+                .cloned()
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            checked.extend(more);
+        }
+        // An input nested in another message lives in a module of that
+        // message's: protovalidate-buffa knows the path, so it writes the impl.
+        let nested = inputs.iter().filter(|(package, name)| name[package.len() + 1..].contains('.'));
+        let start: Vec<String> = checked.into_iter().chain(nested.map(|(_, name)| name.clone())).collect();
+        // A validator calls the validators of every message it holds, rules or not.
+        let checked = closure(start, &held);
+        let accepted = inputs
+            .into_iter()
+            .filter(|(_, name)| !checked.contains(name))
+            .map(|(package, name)| {
+                let message = name[package.len() + 1..].to_owned();
+                (package, message)
+            })
+            .collect();
+        Self { checked, accepted }
     }
-    reachable
+}
+
+/// `start` and every message reachable from it through `held`.
+fn closure(start: impl IntoIterator<Item = String>, held: &dyn Fn(&str) -> Vec<String>) -> HashSet<String> {
+    let mut pending: Vec<String> = start.into_iter().collect();
+    let mut reached = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if reached.insert(name.clone()) {
+            pending.extend(held(&name));
+        }
+    }
+    reached
+}
+
+/// Whether a message carries `buf.validate` rules of its own: on itself, a
+/// field or a oneof.
+fn has_rules(message: &DescriptorProto) -> bool {
+    message.options.as_option().is_some_and(|o| o.extension(&MESSAGE).is_some())
+        || message.field.iter().any(|f| f.options.as_option().is_some_and(|o| o.extension(&FIELD).is_some()))
+        || message.oneof_decl.iter().any(|d| d.options.as_option().is_some_and(|o| o.extension(&ONEOF).is_some()))
 }

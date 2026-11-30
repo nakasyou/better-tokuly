@@ -126,15 +126,12 @@ describe("miniAppFrameOrigin", () => {
   const page = (query: string, path = "/miniapps/0193b7a2-1c2d-7e3f-8a9b-0c1d2e3f4a5b") =>
     new URL(`https://tokuly.example${path}?${query}`);
 
-  it("allows the one origin the mini-app page names", () => {
+  it("allows the one origin the mini-app page names, and nothing else in a frame there", () => {
     const origin = miniAppFrameOrigin(production, page("o=https%3A%2F%2Fwarikan.example"));
     expect(origin).toBe("https://warikan.example");
     const policy = contentSecurityPolicy(production, "n", { miniApp: origin });
-    expect(directive(policy, "frame-src")).toEqual([
-      "https://www.youtube-nocookie.com",
-      "https://open.spotify.com",
-      "https://warikan.example",
-    ]);
+    // The bridge answers that frame's window: no player of a link preview may load into it.
+    expect(directive(policy, "frame-src")).toEqual(["https://warikan.example"]);
     expect(directive(contentSecurityPolicy(production, "n"), "frame-src")).not.toContain(
       "https://warikan.example",
     );

@@ -7,11 +7,21 @@
  *   const friends = await tokuly.pickFriends({ max: 5 });
  *   await tokuly.shareCard({ title: "割り勘", text: "1人 ¥1,200", path: "/?total=3600" });
  *
+ * Signing the person in to the mini app's own server (`account` scope): the
+ * server makes a PKCE verifier for this browser session and hands the page
+ * its challenge; the page asks Tokuly for a code and gives it back; the
+ * server redeems it at Tokuly's token endpoint with the verifier and its
+ * client secret, and learns the person's ID for this mini app.
+ *
+ *   const code = await tokuly.requestSignIn(challengeFromMyServer);
+ *   await fetch("/session", { method: "POST", body: code });
+ *
  * It talks only to the Tokuly that framed it: on the web, the parent window,
  * addressed by its origin, which must be one of `hostOrigins`; only messages
  * from that window and origin are read. In the mobile app, the native bridge
  * of its WebView.
  */
+import { base64urlnopad } from "@scure/base";
 import {
   type Call,
   type ErrorCode,
@@ -52,8 +62,21 @@ export interface MiniApp {
   pickFriends(options?: { max?: number }): Promise<Person[]>;
   /** Shares a card to the conversation the mini app was opened from; the person confirms it. */
   shareCard(card: { title: string; text?: string; path?: string }): Promise<void>;
+  /**
+   * A one-time code that signs the person in to the mini app's server.
+   * Needs the `account` scope. `codeChallenge` is RFC 7636 `S256`, made by
+   * the server for this session (`s256Challenge`); only the server redeems
+   * the code, within 60 seconds, once.
+   */
+  requestSignIn(codeChallenge: string): Promise<string>;
   /** Asks Tokuly to close the mini app. */
   close(): void;
+}
+
+/** The RFC 7636 `S256` challenge of a PKCE verifier: `BASE64URL(SHA256(verifier))`, unpadded. */
+export async function s256Challenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return base64urlnopad.encode(new Uint8Array(digest));
 }
 
 /** What the SDK needs of the page it runs in; the browser's by default. */
@@ -150,6 +173,8 @@ export async function connect(
     shareCard: async ({ title, text = "", path = "/" }) => {
       await call({ method: "shareCard", card: { title, text, path } }, false);
     },
+    requestSignIn: async (codeChallenge) =>
+      (await call({ method: "requestSignIn", codeChallenge }, false)).code,
     close: () => void call({ method: "close" }, true).catch(() => undefined),
   };
 }

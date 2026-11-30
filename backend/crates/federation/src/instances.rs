@@ -245,7 +245,8 @@ impl Federation {
              ORDER BY i.last_seen_at DESC, i.host DESC LIMIT $5",
         )
         .bind(policy.map(Policy::as_str))
-        .bind(query.replace(['%', '_', '\\'], ""))
+        // Taken literally, as every search: a `_` or `%` typed is that character.
+        .bind(tokuly_core::db::like_literal(&query))
         .bind(before.as_ref().map(|(at, _)| *at))
         .bind(before.as_ref().map(|(_, host)| host.clone()))
         .bind(page.fetch())

@@ -71,5 +71,7 @@ cel = { version = "=0.15.1", default-features = false }
 [build-dependencies]
 connectrpc-build.workspace = true
 protoc-gen-protovalidate-buffa.workspace = true
+# The `buf.validate` options, to find the messages that carry rules (build.rs).
+protovalidate-buffa-protos = "=0.7.2"
 buffa.workspace = true
 buffa-codegen.workspace = true

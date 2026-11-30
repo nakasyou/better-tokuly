@@ -364,12 +364,12 @@ owner) is held by the video it becomes.
 |---|---|---|
 | `stream_updated` | `live:<id>`, the owner, the channel's widgets | went on air, ended, was edited; archive finished (owner only) |
 | `stats` | `live:<id>` | the viewer count changed at a sample; a like |
-| `chat_message` | `live:<id>` but the people in a block relation with its author (below), chat boxes | chat |
+| `chat_message` | `live:<id>` but the people in a block relation with its author, or for a notice with whom it is about (a raid's: the raiding streamer; below), chat boxes | chat |
 | `chat_message_deleted`, `chat_user_cleared` | `live:<id>`, chat boxes | chat |
 | `chat_pin_changed` | `live:<id>` but the people in a block relation with the pinned line's author | moderation |
 | `chat_settings_changed` | `live:<id>` | moderation |
 | `poll_updated` | `live:<id>`, poll widgets | opened, votes (at most once a second), closed |
-| `raid` | `live:<id>` of the raiding stream | it ended with a raid |
+| `raid` | `live:<id>` of the raiding stream but the people in a block relation with the target's streamer (they are neither told nor moved) | it ended with a raid |
 | `chat_restriction_changed` | the restricted user | timeout, ban, lifted |
 | `encoder_state` | the owner | encoder connected / went away |
 | `clip_updated` | the clip's creator | READY or FAILED |

@@ -75,6 +75,9 @@ export default {
     submit: "Create stream",
     submitScheduled: "Schedule stream",
   },
+  edit: {
+    audienceOnWeb: "This audience (a circle, close friends) is changed on the web.",
+  },
   stream: {
     ingest: "Encoder settings",
     goLive: "Go live",

@@ -7,7 +7,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::{PgExecutor, Postgres, QueryBuilder};
-use tokuly_core::prelude::*;
+use tokuly_core::{db, prelude::*};
 use tokuly_proto::admin::AuditEntry;
 
 use crate::{Admin, cases::CaseRow, staff::Staff};
@@ -215,11 +215,6 @@ fn scrubbed(mut value: Value) -> Value {
     value
 }
 
-/// Escapes `%`, `_` and `\` so user input matches literally inside LIKE.
-pub(crate) fn escape_like(input: &str) -> String {
-    input.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
-}
-
 impl Admin {
     /// One page of the audit log, newest first.
     pub(crate) async fn list_audit(&self, filter: &AuditFilter, page: &Page) -> AppResult<Vec<AuditRow>> {
@@ -231,7 +226,7 @@ impl Admin {
             query.push(" AND actor_id = ").push_bind(actor_id);
         }
         if let Some(prefix) = filter.action.strip_suffix('.') {
-            query.push(" AND action LIKE ").push_bind(format!("{}.%", escape_like(prefix)));
+            query.push(" AND action LIKE ").push_bind(format!("{}.%", db::like_literal(prefix)));
         } else if !filter.action.is_empty() {
             query.push(" AND action = ").push_bind(filter.action.clone());
         }
@@ -304,12 +299,6 @@ impl Admin {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn like_patterns_are_escaped() {
-        assert_eq!(escape_like("50%_off\\"), "50\\%\\_off\\\\");
-        assert_eq!(escape_like("plain"), "plain");
-    }
 
     #[test]
     fn targets_fill_the_right_columns() {

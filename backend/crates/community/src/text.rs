@@ -141,11 +141,6 @@ pub fn normalize_tag(input: &str, max_chars: usize) -> Option<String> {
     valid.then_some(tag)
 }
 
-/// Escapes `%`, `_` and `\` for use inside a `LIKE` / `ILIKE` pattern.
-pub fn like_pattern(query: &str) -> String {
-    format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,10 +207,5 @@ mod tests {
         assert_eq!(normalize_tag("a b", 30), None);
         assert_eq!(normalize_tag("", 30), None);
         assert_eq!(normalize_tag(&"a".repeat(31), 30), None);
-    }
-
-    #[test]
-    fn like_patterns_escape_wildcards() {
-        assert_eq!(like_pattern("50%_off\\"), "%50\\%\\_off\\\\%");
     }
 }

@@ -304,6 +304,24 @@ test("a banner is cropped to a wide strip and shown on the profile", async ({ pa
 
 // ── Account ─────────────────────────────────────────────────────────
 
+test("a new password is counted as the server counts it: 200 emoji are 200 characters", async ({
+  page,
+}) => {
+  // The reset form, before any token is checked: the rule speaks first.
+  await page.goto("/reset-password?token=e2e-not-a-token");
+  const field = page.getByLabel("パスワード");
+  await field.fill("1234567");
+  await page.getByRole("button", { name: "パスワードを変更する" }).click();
+  await expect(page.getByText("パスワードは8文字以上にしてね")).toBeVisible();
+
+  // 200 emoji are 400 UTF-16 units: an input's own maxLength (256) would have cut them.
+  const emoji = "🐱".repeat(200);
+  await field.fill(emoji);
+  await expect(field).toHaveValue(emoji);
+  await expect(page.getByText("パスワードは8文字以上にしてね")).toBeHidden();
+  await expect(page.getByText("パスワードが長すぎます")).toBeHidden();
+});
+
 test("after changing the password, the new one signs in and the old one does not", async ({
   page,
   me,

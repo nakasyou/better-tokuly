@@ -1,20 +1,43 @@
-import type { InputHTMLAttributes, ReactNode } from "react";
+import { type InputHTMLAttributes, type ReactNode, useId } from "react";
 
-const CONTROL =
-  "h-11 rounded-control border-2 border-line bg-surface px-3 font-medium focus:border-brand";
+const SHAPE = "h-11 rounded-control border-2 bg-surface px-3 font-medium";
+const CONTROL = `${SHAPE} border-line focus:border-brand`;
+/** A control whose value is refused: the border says so even while it has focus. */
+const REFUSED = `${SHAPE} border-danger focus:border-danger`;
 
-/** A labelled text or number input, with an optional hint below. */
+/**
+ * A labelled text or number input, with an optional hint, or what is wrong
+ * with it, below. Both are tied to the input by `aria-describedby`, so they
+ * are read after its name rather than as part of it.
+ */
 export function TextInput({
   label,
   hint,
+  error,
   ...input
-}: { label: string; hint?: string } & InputHTMLAttributes<HTMLInputElement>) {
+}: { label: string; hint?: string; error?: string } & InputHTMLAttributes<HTMLInputElement>) {
+  const id = useId();
+  const note = error ?? hint;
   return (
-    <label className="flex flex-col gap-1.5 text-sm font-bold">
-      {label}
-      <input className={CONTROL} {...input} />
-      {hint && <span className="text-xs font-medium text-ink-soft">{hint}</span>}
-    </label>
+    <div className="flex flex-col gap-1.5 text-sm font-bold">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        className={error ? REFUSED : CONTROL}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={note ? `${id}-note` : undefined}
+        {...input}
+      />
+      {note && (
+        <span
+          id={`${id}-note`}
+          className={error ? "text-xs font-bold text-danger" : "text-xs font-medium text-ink-soft"}
+          role={error ? "alert" : undefined}
+        >
+          {note}
+        </span>
+      )}
+    </div>
   );
 }
 

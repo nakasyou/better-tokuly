@@ -79,6 +79,25 @@ env:
     visible: { id: "short-like-count", text: "1" }
     timeout: 10000
 
+# A comment from the sheet: sent with one tap while the keyboard is open (#975).
+- tapOn: { id: "short-comments", index: 0 }
+- extendedWaitUntil:
+    visible: { id: "short-comments-sheet" }
+    timeout: 10000
+- tapOn: { id: "short-comment-input" }
+- inputText: "nice!"
+- tapOn: { id: "short-comment-send" }
+# Sent: the field is empty again and the comment is listed.
+- extendedWaitUntil:
+    notVisible: { id: "short-comment-input", text: "nice!" }
+    timeout: 15000
+- assertVisible: "nice!"
+# A tap above the sheet closes it.
+- tapOn:
+    point: 50%, 10%
+- waitForAnimationToEnd
+- assertNotVisible: { id: "short-comments-sheet" }
+
 # Swipe on: the feed comes round again with it (nothing else is left to show), marked as a
 # repeat.
 - repeat:

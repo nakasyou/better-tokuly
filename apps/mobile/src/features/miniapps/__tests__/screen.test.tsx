@@ -41,6 +41,8 @@ jest.mock("react-native-webview", () => {
 });
 
 const ORIGIN = "https://warikan.example";
+/** RFC 7636 appendix B. */
+const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const ME = { id: "me", handle: "me", displayName: "わたし" };
 const YUI = { id: "yui", handle: "yui", displayName: "ゆい" };
 const KID = { id: "kid", handle: "kid", displayName: "こども" };
@@ -243,6 +245,50 @@ describe("MiniAppScreen", () => {
       { method: "getMiniAppPeople", request: { appId: MINI_APP.appId, userIds: ["me"] } },
     ]);
     expect(answerTo("1")?.result).toEqual({ id: "app-me", name: "me", avatarUrl: "" });
+  });
+
+  it("hands the mini app's page a sign-in code for its server, once `account` is granted", async () => {
+    const withAccount = create(dev.MiniAppSchema, {
+      appId: MINI_APP.appId,
+      name: MINI_APP.name,
+      launchUrl: MINI_APP.launchUrl,
+      origin: MINI_APP.origin,
+      developer: { handle: "dev" },
+      scopes: [
+        ...MINI_APP.scopes,
+        create(dev.MiniAppScopeSchema, {
+          scope: "account",
+          description: { ja: "このアプリのサーバーが確認", en: "Its server" },
+        }),
+      ],
+    });
+    const sent = signIn({
+      overrides: () => ({
+        getMiniApp: async () => ({ miniApp: withAccount, grantedScopes: ["account"] }),
+        startMiniAppSignIn: async (request: never) => {
+          sent.push({ method: "startMiniAppSignIn", request });
+          return { code: "one-time" };
+        },
+      }),
+    });
+    await open();
+    await ask("1", { method: "requestSignIn", codeChallenge: CHALLENGE });
+    await waitFor(() => expect(answerTo("1")).toBeDefined());
+    expect(answerTo("1")?.result).toEqual({ code: "one-time" });
+    expect(sent).toEqual([
+      {
+        method: "startMiniAppSignIn",
+        request: { appId: MINI_APP.appId, codeChallenge: CHALLENGE },
+      },
+    ]);
+  });
+
+  it("signs nobody in for a mini app whose manifest does not ask for `account`", async () => {
+    const sent = signIn();
+    await open();
+    await ask("1", { method: "requestSignIn", codeChallenge: CHALLENGE });
+    expect(answerTo("1")?.error?.code).toBe("SCOPE_NOT_REQUESTED");
+    expect(sent).toEqual([]);
   });
 
   it("after a no, keeps sheets away for a moment", async () => {

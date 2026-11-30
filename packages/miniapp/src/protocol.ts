@@ -14,10 +14,13 @@ import * as v from "valibot";
 
 export const PROTOCOL = "tokuly.miniapp.v1";
 
-/** What a mini app may be granted: `profile` (who the person is), `friends` (friends they pick). */
-export type Scope = "profile" | "friends";
+/**
+ * What a mini app may be granted: `profile` (who the person is), `friends`
+ * (friends they pick), `account` (its server may recognise them: `requestSignIn`).
+ */
+export type Scope = "profile" | "friends" | "account";
 
-export const SCOPES: readonly Scope[] = ["profile", "friends"];
+export const SCOPES: readonly Scope[] = ["profile", "friends", "account"];
 
 /** A person as a mini app sees them: never Tokuly's user ID or handle. */
 export interface Person {
@@ -46,6 +49,12 @@ export interface Results {
   pickFriends: Person[];
   shareCard: { shared: true };
   close: { closed: true };
+  /**
+   * A one-time code for the mini app's server: it redeems it at Tokuly's
+   * token endpoint with the PKCE verifier and its client secret, within 60
+   * seconds, once, and learns the person's `id` for this mini app.
+   */
+  requestSignIn: { code: string };
 }
 
 export type ErrorCode =
@@ -89,6 +98,8 @@ const TITLE_RULE = `card.title must be 1-${LIMITS.titleChars} characters on one 
 const TEXT_RULE = `card.text must be at most ${LIMITS.textChars} characters`;
 const PATH_RULE = "card.path must be a path on the mini app's origin";
 const MAX_RULE = `max must be 1-${LIMITS.friends}`;
+const CHALLENGE_RULE =
+  "codeChallenge must be BASE64URL(SHA256(code_verifier)) without padding (RFC 7636 S256)";
 
 /** A path on the mini app's own origin: `/…`, never `//host`, a scheme or a backslash. */
 const CardPathSchema = v.pipe(
@@ -152,6 +163,10 @@ const CallSchema = v.variant("method", [
   }),
   v.object({ method: v.literal("shareCard"), card: CardSchema }),
   v.object({ method: v.literal("close") }),
+  v.object({
+    method: v.literal("requestSignIn"),
+    codeChallenge: v.pipe(v.string(CHALLENGE_RULE), v.regex(/^[A-Za-z0-9_-]{43}$/, CHALLENGE_RULE)),
+  }),
 ]);
 
 export type Call = v.InferOutput<typeof CallSchema>;
@@ -201,6 +216,7 @@ export type Response =
 export function scopeOf(call: Call): Scope | undefined {
   if (call.method === "getProfile") return "profile";
   if (call.method === "pickFriends") return "friends";
+  if (call.method === "requestSignIn") return "account";
   return undefined;
 }
 

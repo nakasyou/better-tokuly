@@ -123,10 +123,38 @@ describe("hostile requests", () => {
   });
 });
 
+/** RFC 7636 appendix B. */
+const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+describe("requestSignIn", () => {
+  it("takes an S256 challenge only", () => {
+    const ask = (codeChallenge: unknown) =>
+      readRequest({
+        protocol: PROTOCOL,
+        id: "1",
+        call: { method: "requestSignIn", codeChallenge },
+      });
+    expect(ask(CHALLENGE)).toEqual({
+      id: "1",
+      call: { method: "requestSignIn", codeChallenge: CHALLENGE },
+    });
+    for (const bad of [
+      undefined,
+      "",
+      "plain",
+      `${CHALLENGE}=`,
+      CHALLENGE.replace("-", "+"),
+      CHALLENGE.slice(1),
+    ])
+      expect(ask(bad), String(bad)).toMatchObject({ error: { code: "INVALID_REQUEST" } });
+  });
+});
+
 describe("scopes and cards", () => {
   it("names the scope a call needs", () => {
     expect(scopeOf({ method: "getProfile" })).toBe("profile");
     expect(scopeOf({ method: "pickFriends", max: 3 })).toBe("friends");
+    expect(scopeOf({ method: "requestSignIn", codeChallenge: CHALLENGE })).toBe("account");
     expect(
       scopeOf({ method: "shareCard", card: { title: "t", text: "", path: "/" } }),
     ).toBeUndefined();

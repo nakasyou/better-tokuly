@@ -1,0 +1,39 @@
+{
+  "locations": [
+    {
+      "latitudeE7": 356812360,
+      "longitudeE7": 1397671250,
+      "accuracy": 15,
+      "source": "WIFI",
+      "deviceTag": 1234567890,
+      "timestampMs": "1554076800000"
+    },
+    {
+      "latitudeE7": 356852000,
+      "longitudeE7": 1397528000,
+      "accuracy": "40",
+      "timestampMs": "1554076860000",
+      "activity": [{ "timestampMs": "1554076860000", "activity": [{ "type": "WALKING", "confidence": 90 }] }]
+    },
+    {
+      "accuracy": 3000,
+      "source": "CELL",
+      "timestamp": "2022-03-05T01:00:00Z"
+    },
+    {
+      "latitudeE7": 357147650,
+      "longitudeE7": 1397745000,
+      "accuracy": 8,
+      "source": "GPS",
+      "timestamp": "2022-03-05T01:02:03.000Z",
+      "timestampMs": "1646442123000"
+    },
+    {
+      "latitudeE7": 357147650,
+      "longitudeE7": 1397966550,
+      "accuracy": 10,
+      "timestamp": "2022-03-05T10:20:00+09:00",
+      "activeWifiScan": { "accessPoints": [{ "mac": "123456789012", "strength": -60 }] }
+    }
+  ]
+}

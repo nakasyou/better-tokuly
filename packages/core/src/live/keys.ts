@@ -9,6 +9,8 @@ export const liveKeys = {
     ["live", "list", "now", category, game] as const,
   upcoming: (category: video.VideoCategory) => ["live", "list", "upcoming", category] as const,
   friends: ["live", "list", "friends"] as const,
+  /** Streams on air the audience of `streamId` could be sent to (a raid). */
+  raidTargets: (streamId: string) => ["live", "list", "raid-targets", streamId] as const,
   subscribed: ["live", "list", "subscribed"] as const,
   channelStreams: (channelId: string, status: live.StreamStatus) =>
     ["live", "list", "channel", channelId, status] as const,

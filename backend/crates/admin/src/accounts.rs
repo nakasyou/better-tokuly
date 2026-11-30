@@ -8,10 +8,10 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, QueryBuilder};
-use tokuly_core::prelude::*;
+use tokuly_core::{db, prelude::*};
 use tokuly_proto::admin::{AccountState, AdminUser, Suspension};
 
-use crate::{Admin, audit::escape_like};
+use crate::Admin;
 
 /// Roles identity accepts.
 pub(crate) const ROLES: &[&str] = &["admin", "moderator", "staff"];
@@ -129,10 +129,10 @@ impl Admin {
             }
             UserQuery::Email(email) => {
                 query.push(" AND (u.email = ").push_bind(email.clone()).push("::citext OR u.email::text ILIKE ");
-                query.push_bind(format!("{}%", escape_like(email))).push(")");
+                query.push_bind(db::like_prefix(email)).push(")");
             }
             UserQuery::Name(name) => {
-                let pattern = format!("%{}%", escape_like(name));
+                let pattern = db::like_contains(name);
                 query.push(" AND (u.handle::text ILIKE ").push_bind(pattern.clone());
                 query.push(" OR u.display_name ILIKE ").push_bind(pattern).push(")");
             }

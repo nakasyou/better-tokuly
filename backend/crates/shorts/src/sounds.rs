@@ -21,7 +21,7 @@
 //! blocked viewer which of the two happened.)
 use std::collections::HashMap;
 
-use tokuly_core::prelude::*;
+use tokuly_core::{db, prelude::*};
 use tokuly_media::assets::image_from_json;
 use tokuly_proto::{
     common::ChannelSummary,
@@ -312,23 +312,11 @@ pub(crate) async fn drop_if_orphaned_in(tx: &mut Tx<'_>, sound_id: Uuid) -> AppR
     Ok(())
 }
 
-/// Escapes `%`, `_` and `\` so user text matches literally in a `LIKE`.
-pub(crate) fn like_literal(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for c in input.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// Sounds a creator could set a short to: those whose title or artist
 /// contains `query` (all of them when it is empty), the most used first.
 pub async fn suggest(core: &Core, viewer: &Viewer, query: &str, limit: i64) -> AppResult<Vec<SoundRow>> {
     let query = text::clean_line(query);
-    let pattern = format!("%{}%", like_literal(&query));
+    let pattern = db::like_contains(&query);
     // Over-fetch: sounds the viewer may not use are dropped afterwards.
     let rows: Vec<SoundRow> = sqlx::query_as(concat!(
         sound_select!(),
@@ -464,11 +452,5 @@ mod tests {
         track.kind = EXTERNAL;
         (track.origin_short_id, track.origin_owner_id) = (None, None);
         assert!(track.reusable_by(&blocked));
-    }
-
-    #[test]
-    fn like_patterns_match_user_text_literally() {
-        assert_eq!(like_literal("100%_達成\\"), "100\\%\\_達成\\\\");
-        assert_eq!(like_literal("夜に駆ける"), "夜に駆ける");
     }
 }

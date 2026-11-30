@@ -59,6 +59,7 @@ mod ghost;
 mod history;
 mod history_svc;
 mod hooks;
+pub mod import;
 mod location_svc;
 pub mod math;
 pub mod odometer;

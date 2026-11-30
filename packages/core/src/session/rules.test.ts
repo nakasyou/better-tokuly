@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   acceptTermsRule,
   birthdateRule,
+  changePasswordRule,
   currentPasswordRule,
   emailRule,
   newPasswordRule,
+  resetPasswordRule,
   totpCodeRule,
   totpOrRecoveryCodeRule,
 } from "./rules";
@@ -96,5 +98,15 @@ describe("the two-step verification rules", () => {
     expect(reason(currentPasswordRule, "")).toBe("INVALID_CREDENTIALS");
     // Not trimmed: a password may begin or end with a space.
     expect(reason(currentPasswordRule, " ")).toBeUndefined();
+  });
+});
+
+describe("the new password of a reset or a change", () => {
+  it("follows its own request's rules, in code points", () => {
+    for (const rule of [resetPasswordRule, changePasswordRule]) {
+      expect(reason(rule, "1234567")).toBe("PASSWORD_TOO_SHORT");
+      expect(reason(rule, "🐱".repeat(8))).toBeUndefined();
+      expect(reason(rule, "x".repeat(257))).toBe("PASSWORD_TOO_LONG");
+    }
   });
 });

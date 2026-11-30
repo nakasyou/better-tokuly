@@ -5,6 +5,7 @@ import { BellOff, Pin } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
 import { Avatar } from "#/components/avatar";
+import { useLinkedMiniApp } from "#/features/miniapps/card";
 import { useTheme } from "#/lib/theme";
 import { BotMark } from "./bot";
 import { listTime, previewText, titleOf } from "./text";
@@ -47,6 +48,7 @@ export function ConversationRow({
   const unread = viewer?.unreadCount ?? 0;
   const muted = isMuted(viewer);
   const title = titleOf(conversation, myId);
+  const miniApp = useLinkedMiniApp(conversation.lastMessage);
   return (
     <Pressable
       testID={`conversation-${title}`}
@@ -80,7 +82,7 @@ export function ConversationRow({
           >
             {conversation.activeCallId
               ? t("list.inCall")
-              : previewText(conversation.lastMessage, myId, isGroup(conversation))}
+              : previewText(conversation.lastMessage, myId, isGroup(conversation), miniApp)}
           </Text>
           {unread > 0 && (
             <View

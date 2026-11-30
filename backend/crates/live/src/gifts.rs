@@ -526,6 +526,7 @@ impl Live {
                     stamp_id: None,
                     gift: Some((gift.id, gift.coins, gift.tier, i64::from(gift.highlight_seconds))),
                     notice: None,
+                    about_user_id: None,
                 },
             )
             .await?;

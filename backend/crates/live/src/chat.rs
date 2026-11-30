@@ -68,6 +68,8 @@ pub struct ChatRow {
     pub gift_tier: i32,
     pub highlighted_until: Option<Time>,
     pub notice: Option<serde_json::Value>,
+    /// For a notice of the server: the person it is about (see the column).
+    pub about_user_id: Option<Uuid>,
     pub offset_ms: i64,
     pub created_at: Time,
     pub deleted_at: Option<Time>,
@@ -76,7 +78,7 @@ pub struct ChatRow {
 macro_rules! chat_columns {
     () => {
         "m.id, m.stream_id, m.user_id, m.kind, m.role, m.text, m.stamp_id, m.gift_id, m.gift_coins, m.gift_tier, \
-         m.highlighted_until, m.notice, m.offset_ms, m.created_at, m.deleted_at"
+         m.highlighted_until, m.notice, m.about_user_id, m.offset_ms, m.created_at, m.deleted_at"
     };
 }
 pub(crate) use chat_columns;
@@ -349,7 +351,8 @@ pub async fn find_with_deleted(core: &Core, message_id: Uuid) -> AppResult<Optio
 }
 
 /// Messages of a stream before `before`, newest first, without those of
-/// the users in `hidden` (people the reader blocked or is blocked by).
+/// (or notices about) the users in `hidden` (people the reader blocked or is
+/// blocked by).
 pub async fn list(
     core: &Core,
     stream_id: Uuid,
@@ -362,7 +365,7 @@ pub async fn list(
         chat_columns!(),
         " FROM live_chat_messages m
           WHERE m.stream_id = $1 AND m.deleted_at IS NULL AND ($2::uuid IS NULL OR m.id < $2)
-            AND (m.user_id IS NULL OR NOT (m.user_id = ANY($3)))
+            AND (COALESCE(m.user_id, m.about_user_id) = ANY($3)) IS NOT TRUE
           ORDER BY m.id DESC LIMIT $4"
     ))
     .bind(stream_id)
@@ -387,7 +390,7 @@ pub async fn replay(
         chat_columns!(),
         " FROM live_chat_messages m
           WHERE m.stream_id = $1 AND m.deleted_at IS NULL AND m.offset_ms >= $2 AND m.offset_ms < $3
-            AND (m.user_id IS NULL OR NOT (m.user_id = ANY($4)))
+            AND (COALESCE(m.user_id, m.about_user_id) = ANY($4)) IS NOT TRUE
           ORDER BY m.offset_ms, m.id LIMIT $5"
     ))
     .bind(stream_id)
@@ -443,6 +446,8 @@ pub(crate) struct NewMessage<'a> {
     pub stamp_id: Option<Uuid>,
     pub gift: Option<(Uuid, i64, i32, i64)>,
     pub notice: Option<&'a ChatNotice>,
+    /// For a notice: the person it is about, hidden from those in a block with them.
+    pub about_user_id: Option<Uuid>,
 }
 
 /// Inserts a chat line at the stream's current media offset and counts it.
@@ -459,9 +464,9 @@ pub(crate) async fn insert_in(tx: &mut Tx<'_>, new: NewMessage<'_>) -> AppResult
         .map_err(|e| AppError::internal(anyhow::anyhow!("chat notice encode: {e}")))?;
     let row: ChatRow = sqlx::query_as(concat!(
         "INSERT INTO live_chat_messages AS m (id, stream_id, user_id, kind, role, text, stamp_id, gift_id, gift_coins, gift_tier,
-                                             highlighted_until, notice, offset_ms)
+                                             highlighted_until, notice, offset_ms, about_user_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 CASE WHEN $11 > 0 THEN now() + make_interval(secs => $11) END, $12, $13)
+                 CASE WHEN $11 > 0 THEN now() + make_interval(secs => $11) END, $12, $13, $14)
          RETURNING ",
         chat_columns!()
     ))
@@ -478,6 +483,7 @@ pub(crate) async fn insert_in(tx: &mut Tx<'_>, new: NewMessage<'_>) -> AppResult
     .bind(highlight_seconds as f64)
     .bind(notice)
     .bind(offset_ms)
+    .bind(new.about_user_id)
     .fetch_one(&mut **tx)
     .await?;
     if new.kind != KIND_NOTICE {
@@ -622,7 +628,8 @@ impl Live {
         };
         let event = Event::ChatMessage(Box::new(message));
         self.push_to_overlays(stream.channel_id, &[OverlayKind::OVERLAY_KIND_CHAT_BOX], event.clone()).await;
-        self.push_chat_event(stream, row.user_id, event).await;
+        // A notice of the server stays away from those in a block with whom it is about.
+        self.push_chat_event(stream, row.user_id.or(row.about_user_id), event).await;
     }
 
     /// Posts a text message or a stamp for `user_id`.
@@ -726,6 +733,7 @@ impl Live {
                 stamp_id: stamp,
                 gift: None,
                 notice: None,
+                about_user_id: None,
             },
         )
         .await?;

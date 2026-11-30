@@ -1,7 +1,7 @@
 # Puts the images the images job of e2e.yml chose in place for the Compose
 # stack: loaded from the job's artifact (pull requests from forks, which cannot
 # push to the registry) or pulled from the registry. The job then runs the stack
-# with TOKULY_IMAGES=local/tokuly TOKULY_VERSION=ci TOKULY_PULL_POLICY=never.
+# with TOKULY_IMAGES=local/tokuly TOKULY_VERSION=ci.
 name: Images for the stack
 description: Load or pull the images under test and tag them for compose.yaml.
 inputs:

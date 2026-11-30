@@ -400,7 +400,8 @@ service PlaceService {
   // friends or private), INVALID_CATEGORY, LABEL_TAKEN (one home, one work and
   // one school per account), TOO_MANY_PLACES, RATE_LIMITED, and for the photo
   // the upload errors of tokuly.media.v1 (ASSET_NOT_FOUND,
-  // ASSET_WRONG_PURPOSE, ASSET_NOT_READY, ASSET_FAILED, ASSET_NOT_IMAGE).
+  // ASSET_WRONG_PURPOSE, ASSET_NOT_READY, ASSET_FAILED, ASSET_NOT_IMAGE),
+  // SUGGESTION_NOT_FOUND (for `suggestion_id`).
   rpc CreatePlace(CreatePlaceRequest) returns (CreatePlaceResponse);
   // Errors: PLACE_NOT_FOUND plus those of CreatePlace.
   rpc UpdatePlace(UpdatePlaceRequest) returns (UpdatePlaceResponse);
@@ -416,8 +417,13 @@ service PlaceService {
   // An empty query with `near` lists places around that point.
   // Errors: QUERY_TOO_LONG, INVALID_LOCATION, RATE_LIMITED.
   rpc SearchPlaces(SearchPlacesRequest) returns (SearchPlacesResponse);
-  // Frequent stays that are not a place yet ("よく行く場所を登録しますか?").
+  // Frequent stays that are not a place yet ("よく行く場所を登録しますか?"),
+  // and the visits and waypoints of the caller's imports (ImportService).
   rpc ListPlaceSuggestions(ListPlaceSuggestionsRequest) returns (ListPlaceSuggestionsResponse);
+  // Drops a suggestion of an import: it is not offered again, not even by a
+  // later import of the same file.
+  // Errors: SUGGESTION_NOT_FOUND.
+  rpc DismissPlaceSuggestion(DismissPlaceSuggestionRequest) returns (DismissPlaceSuggestionResponse);
 
   // Errors: PLACE_NOT_FOUND, TOO_MANY_SAVED.
   rpc SavePlace(SavePlaceRequest) returns (SavePlaceResponse);
@@ -481,6 +487,12 @@ message CreatePlaceRequest {
   tokuly.common.v1.Visibility visibility = 6;
   string category = 7;
   string photo_asset_id = 8;
+  // The import suggestion this place confirms: it is not offered again.
+  string suggestion_id = 9 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.uuid = true,
+    (tokuly.common.v1.reason) = "SUGGESTION_NOT_FOUND"
+  ];
 }
 
 message CreatePlaceResponse {
@@ -573,7 +585,31 @@ message PlaceSuggestion {
   PlaceLabel suggested_label = 3;
   int32 visit_count = 4;
   int64 total_seconds = 5;
+  PlaceSuggestionSource source = 6;
+  // Set for a suggestion of an import: what CreatePlace and
+  // DismissPlaceSuggestion take.
+  string id = 7;
+  string import_id = 8;
+  // The address the export gave the visit, when it gave one.
+  string address = 9;
 }
+
+enum PlaceSuggestionSource {
+  PLACE_SUGGESTION_SOURCE_UNSPECIFIED = 0;
+  // Where the caller keeps staying (live history).
+  PLACE_SUGGESTION_SOURCE_STAYS = 1;
+  // A visit or a named waypoint of an import.
+  PLACE_SUGGESTION_SOURCE_IMPORT = 2;
+}
+
+message DismissPlaceSuggestionRequest {
+  string suggestion_id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (tokuly.common.v1.reason) = "SUGGESTION_NOT_FOUND"
+  ];
+}
+
+message DismissPlaceSuggestionResponse {}
 
 message SavePlaceRequest {
   string place_id = 1;
@@ -981,6 +1017,171 @@ message GetRecapResponse {
   repeated Region new_regions = 5;
   double distance_meters = 6;
   tokuly.common.v1.BoundingBox bounds = 7;
+}
+
+// ───────────────────────────── Imports ─────────────────────────────
+
+// Location history from before Tokuly: a Google Takeout archive
+// (`Records.json`, Semantic Location History), a Google Maps Timeline
+// export (`Timeline.json` from Android, `location-history.json` from iOS) or
+// a GPX file. Its track points become footprints, by the same rules as live
+// samples; its visits and named waypoints become place suggestions the
+// caller confirms. An import is the caller's alone: nothing is announced to
+// friends, it earns no XP, its cells are shown to the caller only unless
+// the import is shared, and the uploaded file is deleted once it has been
+// read.
+service ImportService {
+  // Reads an upload of the caller (`ASSET_PURPOSE_LOCATION_IMPORT`) in the
+  // background; follow it with GetImport. The same file again answers with
+  // the import that already read it.
+  // Errors: ASSET_NOT_FOUND, ASSET_WRONG_PURPOSE, ASSET_NOT_READY,
+  // ASSET_FAILED, IMPORT_RUNNING (another import of the caller's is still
+  // being read), RATE_LIMITED (at most 5 a day).
+  rpc StartImport(StartImportRequest) returns (StartImportResponse);
+  // Errors: IMPORT_NOT_FOUND.
+  rpc GetImport(GetImportRequest) returns (GetImportResponse);
+  // The caller's imports, newest first.
+  rpc ListImports(ListImportsRequest) returns (ListImportsResponse);
+  // Shows an import's cells to whoever the footprints audience lets see the
+  // caller's scratch map (`shared`), or to the caller only.
+  // Errors: IMPORT_NOT_FOUND.
+  rpc SetImportShared(SetImportSharedRequest) returns (SetImportSharedResponse);
+  // Stops an import that is queued or being read, and removes what it added
+  // so far.
+  // Errors: IMPORT_NOT_FOUND, IMPORT_FINISHED (it has ended: undo it instead).
+  rpc CancelImport(CancelImportRequest) returns (CancelImportResponse);
+  // Removes the cells an import added, shared or not, and its suggestions
+  // that were not confirmed. Cells reached live since then stay, and so do
+  // places made from its suggestions.
+  // Errors: IMPORT_NOT_FOUND, IMPORT_RUNNING (cancel it instead).
+  rpc UndoImport(UndoImportRequest) returns (UndoImportResponse);
+}
+
+enum ImportStatus {
+  IMPORT_STATUS_UNSPECIFIED = 0;
+  IMPORT_STATUS_QUEUED = 1;
+  IMPORT_STATUS_READING = 2;
+  IMPORT_STATUS_COMPLETED = 3;
+  IMPORT_STATUS_FAILED = 4;
+  IMPORT_STATUS_CANCELLED = 5;
+  IMPORT_STATUS_UNDONE = 6;
+}
+
+// What an upload turned out to hold (detected from the content).
+enum ImportFormat {
+  IMPORT_FORMAT_UNSPECIFIED = 0;
+  // Takeout `Records.json`: raw positions.
+  IMPORT_FORMAT_TAKEOUT_RECORDS = 1;
+  // Takeout Semantic Location History: monthly visits and routes.
+  IMPORT_FORMAT_TAKEOUT_SEMANTIC = 2;
+  // Google Maps Timeline exported on Android (`semanticSegments`).
+  IMPORT_FORMAT_TIMELINE_ANDROID = 3;
+  // Google Maps Timeline exported on iOS (a list of segments).
+  IMPORT_FORMAT_TIMELINE_IOS = 4;
+  IMPORT_FORMAT_GPX = 5;
+}
+
+message Import {
+  string id = 1;
+  ImportStatus status = 2;
+  // Every format found (a Takeout archive may hold several).
+  repeated ImportFormat formats = 3;
+  // Its cells follow the footprints audience; otherwise only the caller
+  // sees them.
+  bool shared = 4;
+  // The uploaded file's name, kept after the file is deleted.
+  string file_name = 5;
+  // Progress while reading: bytes of the file read so far, of all.
+  int64 bytes_read = 6;
+  int64 bytes_total = 7;
+  // Positions found, and those that left a footprint (accurate enough, no
+  // jump).
+  int64 points_read = 8;
+  int64 points_used = 9;
+  // What it added: cells new to the caller, countries and first-level
+  // regions entered for the first time, and place suggestions.
+  int64 new_cell_count = 10;
+  int32 new_country_count = 11;
+  int32 new_admin1_count = 12;
+  int32 suggestion_count = 13;
+  // The time span the file covers.
+  google.protobuf.Timestamp oldest_at = 14;
+  google.protobuf.Timestamp newest_at = 15;
+  // Why it failed. Errors: UNSUPPORTED_IMPORT_FORMAT (nothing in the file is
+  // location history this server reads), ARCHIVE_TOO_LARGE (an archive that
+  // unpacks to too much), IMPORT_TOO_LARGE (more points or cells than one
+  // import takes; anything else is INTERNAL).
+  string error = 16;
+  google.protobuf.Timestamp created_at = 17;
+  // When reading ended (completed, failed or cancelled).
+  google.protobuf.Timestamp finished_at = 18;
+}
+
+message StartImportRequest {
+  string asset_id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (tokuly.common.v1.reason) = "ASSET_NOT_FOUND"
+  ];
+  // 「友達にも見せる」: off by default.
+  bool shared = 2;
+}
+
+message StartImportResponse {
+  Import import = 1;
+}
+
+message GetImportRequest {
+  string import_id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (tokuly.common.v1.reason) = "IMPORT_NOT_FOUND"
+  ];
+}
+
+message GetImportResponse {
+  Import import = 1;
+}
+
+message ListImportsRequest {
+  tokuly.common.v1.PageRequest page = 1;
+}
+
+message ListImportsResponse {
+  repeated Import imports = 1;
+  tokuly.common.v1.PageInfo page = 2;
+}
+
+message SetImportSharedRequest {
+  string import_id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (tokuly.common.v1.reason) = "IMPORT_NOT_FOUND"
+  ];
+  bool shared = 2;
+}
+
+message SetImportSharedResponse {
+  Import import = 1;
+}
+
+message CancelImportRequest {
+  string import_id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (tokuly.common.v1.reason) = "IMPORT_NOT_FOUND"
+  ];
+}
+
+message CancelImportResponse {
+  Import import = 1;
+}
+
+message UndoImportRequest {
+  string import_id = 1 [
+    (buf.validate.field).string.uuid = true,
+    (tokuly.common.v1.reason) = "IMPORT_NOT_FOUND"
+  ];
+}
+
+message UndoImportResponse {
+  Import import = 1;
 }
 
 // ───────────────────────────── Trips ─────────────────────────────

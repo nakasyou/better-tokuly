@@ -4,7 +4,7 @@
 //! The geometry stays in PostgreSQL (`geo_regions`, GiST-indexed); names,
 //! areas and centers of the ~4,700 regions are also kept in memory
 //! ([`RegionIndex`]) because every statistics request needs them.
-use std::{collections::HashMap, io::Read as _, sync::Arc};
+use std::{collections::HashMap, io::BufRead as _, sync::Arc};
 
 use parking_lot::RwLock;
 use tokuly_core::prelude::*;
@@ -111,6 +111,44 @@ fn data_version() -> String {
     format!("{}-{hash:016x}", REGIONS_GZ.len())
 }
 
+/// Writes one batch of bundled regions, their geometry made valid by PostGIS.
+async fn insert_regions(tx: &mut sqlx::PgConnection, batch: &[SeedRegion]) -> AppResult<()> {
+    let ids: Vec<&str> = batch.iter().map(|r| r.id.as_str()).collect();
+    let kinds: Vec<i16> =
+        batch.iter().map(|r| if r.kind == "country" { KIND_COUNTRY as i16 } else { KIND_ADMIN1 as i16 }).collect();
+    let names: Vec<&str> = batch.iter().map(|r| r.name.as_str()).collect();
+    let names_ja: Vec<&str> = batch.iter().map(|r| r.name_ja.as_str()).collect();
+    let countries: Vec<&str> = batch.iter().map(|r| r.cc.as_str()).collect();
+    let gn_codes: Vec<&str> = batch.iter().map(|r| r.gn.as_str()).collect();
+    let geometries: Vec<&str> = batch.iter().map(|r| r.geometry.get()).collect();
+    sqlx::query(
+        "INSERT INTO geo_regions (id, kind, name, name_ja, country_code, gn_code, area_km2, center_lat, center_lng, geom)
+         SELECT s.id, s.kind, s.name, s.name_ja, s.cc, s.gn, ST_Area(s.g::geography) / 1000000.0,
+                ST_Y(ST_PointOnSurface(s.g)), ST_X(ST_PointOnSurface(s.g)), s.g
+         FROM (
+             SELECT t.id, t.kind, t.name, t.name_ja, t.cc, t.gn,
+                    ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(t.geojson), 4326)), 3)) AS g
+             FROM UNNEST($1::text[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+                  AS t(id, kind, name, name_ja, cc, gn, geojson)
+         ) s
+         WHERE NOT ST_IsEmpty(s.g)
+         ON CONFLICT (id) DO UPDATE SET
+             kind = EXCLUDED.kind, name = EXCLUDED.name, name_ja = EXCLUDED.name_ja, country_code = EXCLUDED.country_code,
+             gn_code = EXCLUDED.gn_code, area_km2 = EXCLUDED.area_km2, center_lat = EXCLUDED.center_lat,
+             center_lng = EXCLUDED.center_lng, geom = EXCLUDED.geom",
+    )
+    .bind(ids)
+    .bind(kinds)
+    .bind(names)
+    .bind(names_ja)
+    .bind(countries)
+    .bind(gn_codes)
+    .bind(geometries)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct SeedRegion {
     id: String,
@@ -122,7 +160,9 @@ struct SeedRegion {
     cc: String,
     #[serde(default)]
     gn: String,
-    geometry: serde_json::Value,
+    /// Handed to PostGIS as it is: never parsed into a tree, which for every
+    /// region at once took more memory than the migrate container has (#959).
+    geometry: Box<serde_json::value::RawValue>,
 }
 
 impl Geo {
@@ -139,17 +179,6 @@ impl Geo {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        let mut text = String::new();
-        flate2::read::GzDecoder::new(REGIONS_GZ)
-            .read_to_string(&mut text)
-            .map_err(|e| AppError::internal(anyhow::anyhow!("bundled region data is corrupt: {e}")))?;
-        let regions: Vec<SeedRegion> = text
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(serde_json::from_str)
-            .collect::<Result<_, _>>()
-            .map_err(|e| AppError::internal(anyhow::anyhow!("bundled region data is corrupt: {e}")))?;
-
         let mut tx = self.core.db.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('geo:seed_regions', 0))").execute(&mut *tx).await?;
         // Another process may have seeded while we waited for the lock.
@@ -159,46 +188,29 @@ impl Geo {
         if current.as_deref() == Some(version.as_str()) {
             return Ok(());
         }
-        for batch in regions.chunks(SEED_BATCH) {
-            let ids: Vec<&str> = batch.iter().map(|r| r.id.as_str()).collect();
-            let kinds: Vec<i16> = batch
-                .iter()
-                .map(|r| if r.kind == "country" { KIND_COUNTRY as i16 } else { KIND_ADMIN1 as i16 })
-                .collect();
-            let names: Vec<&str> = batch.iter().map(|r| r.name.as_str()).collect();
-            let names_ja: Vec<&str> = batch.iter().map(|r| r.name_ja.as_str()).collect();
-            let countries: Vec<&str> = batch.iter().map(|r| r.cc.as_str()).collect();
-            let gn_codes: Vec<&str> = batch.iter().map(|r| r.gn.as_str()).collect();
-            let geometries: Vec<String> = batch.iter().map(|r| r.geometry.to_string()).collect();
-            sqlx::query(
-                "INSERT INTO geo_regions (id, kind, name, name_ja, country_code, gn_code, area_km2, center_lat, center_lng, geom)
-                 SELECT s.id, s.kind, s.name, s.name_ja, s.cc, s.gn, ST_Area(s.g::geography) / 1000000.0,
-                        ST_Y(ST_PointOnSurface(s.g)), ST_X(ST_PointOnSurface(s.g)), s.g
-                 FROM (
-                     SELECT t.id, t.kind, t.name, t.name_ja, t.cc, t.gn,
-                            ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(t.geojson), 4326)), 3)) AS g
-                     FROM UNNEST($1::text[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
-                          AS t(id, kind, name, name_ja, cc, gn, geojson)
-                 ) s
-                 WHERE NOT ST_IsEmpty(s.g)
-                 ON CONFLICT (id) DO UPDATE SET
-                     kind = EXCLUDED.kind, name = EXCLUDED.name, name_ja = EXCLUDED.name_ja, country_code = EXCLUDED.country_code,
-                     gn_code = EXCLUDED.gn_code, area_km2 = EXCLUDED.area_km2, center_lat = EXCLUDED.center_lat,
-                     center_lng = EXCLUDED.center_lng, geom = EXCLUDED.geom",
-            )
-            .bind(ids)
-            .bind(kinds)
-            .bind(names)
-            .bind(names_ja)
-            .bind(countries)
-            .bind(gn_codes)
-            .bind(geometries)
-            .execute(&mut *tx)
-            .await?;
+        // A batch at a time, as the lines come out of the archive: the whole set is never held.
+        let corrupt =
+            |e: &dyn std::fmt::Display| AppError::internal(anyhow::anyhow!("bundled region data is corrupt: {e}"));
+        let mut kept: Vec<String> = Vec::new();
+        let mut batch: Vec<SeedRegion> = Vec::with_capacity(SEED_BATCH);
+        for line in std::io::BufReader::new(flate2::read::GzDecoder::new(REGIONS_GZ)).lines() {
+            let line = line.map_err(|e| corrupt(&e))?;
+            if line.is_empty() {
+                continue;
+            }
+            let region: SeedRegion = serde_json::from_str(&line).map_err(|e| corrupt(&e))?;
+            kept.push(region.id.clone());
+            batch.push(region);
+            if batch.len() == SEED_BATCH {
+                insert_regions(&mut tx, &batch).await?;
+                batch.clear();
+            }
+        }
+        if !batch.is_empty() {
+            insert_regions(&mut tx, &batch).await?;
         }
         // Regions that disappeared from the data (their statistics go with them).
-        let keep: Vec<&str> = regions.iter().map(|r| r.id.as_str()).collect();
-        sqlx::query("DELETE FROM geo_regions WHERE id <> ALL($1)").bind(keep).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM geo_regions WHERE id <> ALL($1)").bind(&kept).execute(&mut *tx).await?;
         sqlx::query(
             "INSERT INTO geo_meta (key, value)
              SELECT 'world_area_km2', COALESCE(sum(area_km2), 0)::text FROM geo_regions WHERE kind = 2
@@ -213,7 +225,7 @@ impl Geo {
         tx.commit().await?;
         self.reload_regions();
         tracing::info!(
-            regions = regions.len(),
+            regions = kept.len(),
             elapsed_ms = started.elapsed().as_millis() as u64,
             "footprint regions seeded"
         );
@@ -363,6 +375,8 @@ fn fill_from_gazetteer(region: &mut RegionRef, index: &RegionIndex, lat: f64, ln
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+
     use super::*;
 
     #[test]
@@ -388,7 +402,9 @@ mod tests {
         let japan = regions.iter().find(|r| r.id == "JP").expect("Japan");
         assert_eq!((japan.kind.as_str(), japan.name_ja.as_str()), ("country", "日本"));
         assert!(
-            regions.iter().all(|r| !r.id.is_empty() && !r.name.is_empty() && r.geometry.get("coordinates").is_some())
+            regions
+                .iter()
+                .all(|r| !r.id.is_empty() && !r.name.is_empty() && r.geometry.get().contains("\"coordinates\""))
         );
     }
 

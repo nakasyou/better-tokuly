@@ -11,6 +11,7 @@
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Transaction};
 use tokuly_core::{
+    db,
     outbound::{self, SearchDoc},
     prelude::*,
 };
@@ -181,7 +182,7 @@ pub(crate) async fn find(core: &Core, tag: &str) -> AppResult<Option<HashtagRow>
 /// Hashtags starting with `prefix` that public notes carry, most used first.
 pub(crate) async fn complete(core: &Core, prefix: &str, limit: i64) -> AppResult<Vec<Hashtag>> {
     // `%` and `_` in what the user typed are literal characters, not wildcards.
-    let pattern = format!("{}%", prefix.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let pattern = db::like_prefix(prefix);
     let rows: Vec<HashtagRow> = sqlx::query_as(
         "SELECT id, tag, note_count, created_at FROM hashtags
          WHERE tag LIKE $1 AND note_count > 0

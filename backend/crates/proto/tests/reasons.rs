@@ -2,11 +2,16 @@
 //! reason (`docs/validation.md`): every field with rules names one in
 //! `(tokuly.common.v1.reason)`. Without it the server could only answer
 //! `INVALID_ARGUMENT`, which no screen can explain.
-use std::{path::Path, process::Command, sync::OnceLock};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    process::Command,
+    sync::OnceLock,
+};
 
 use buffa::{Extension, ExtensionSet as _, Message as _, extension::codecs::StringCodec};
 use buffa_descriptor::generated::descriptor::{DescriptorProto, FileDescriptorSet};
-use protovalidate_buffa::proto::__buffa::ext::{FIELD, MESSAGE};
+use protovalidate_buffa::proto::__buffa::ext::{FIELD, MESSAGE, ONEOF};
 
 /// `(tokuly.common.v1.reason)`, declared here so the check needs no
 /// compiled package.
@@ -129,4 +134,54 @@ fn services_with_rules_check_them() {
         }
     }
     assert!(unchecked.is_empty(), "service impls without #[protovalidate_buffa::connect_impl]: {unchecked:?}");
+}
+
+/// Every message of the API by full name (`tokuly.notify.v1.MarkReadRequest`).
+fn messages_by_name() -> HashMap<String, &'static DescriptorProto> {
+    fn collect(scope: &str, list: &'static [DescriptorProto], into: &mut HashMap<String, &'static DescriptorProto>) {
+        for message in list {
+            let name = format!("{scope}.{}", message.name.as_deref().unwrap_or_default());
+            collect(&name, &message.nested_type, into);
+            into.insert(name, message);
+        }
+    }
+    let mut messages = HashMap::new();
+    for file in &descriptors().file {
+        collect(file.package.as_deref().unwrap_or_default(), &file.message_type, &mut messages);
+    }
+    messages
+}
+
+/// The requests `build.rs` lets through without a validator (`accepted.txt`)
+/// have nothing to check: no rule on them or on any message they hold.
+#[test]
+fn requests_let_through_unchecked_have_no_rules() {
+    let accepted: Vec<&str> = include_str!(concat!(env!("OUT_DIR"), "/accepted.txt")).lines().collect();
+    if cfg!(feature = "notify") {
+        assert!(accepted.contains(&"tokuly.notify.v1.GetUnreadCountRequest"), "a request without rules is let through");
+        assert!(!accepted.contains(&"tokuly.notify.v1.MarkReadRequest"), "a request with rules below it is checked");
+    }
+    let messages = messages_by_name();
+    let has_rules = |message: &DescriptorProto| {
+        message.options.as_option().is_some_and(|o| o.extension(&MESSAGE).is_some())
+            || message.field.iter().any(|f| f.options.as_option().is_some_and(|o| o.extension(&FIELD).is_some()))
+            || message.oneof_decl.iter().any(|d| d.options.as_option().is_some_and(|o| o.extension(&ONEOF).is_some()))
+    };
+    let mut wrong = Vec::new();
+    for request in &accepted {
+        let mut pending = vec![request.to_string()];
+        let mut seen = HashSet::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some(message) = messages.get(&name) else { continue };
+            if has_rules(message) {
+                wrong.push(format!("{request} (rules on {name})"));
+            }
+            let held = message.field.iter().filter_map(|field| field.type_name.as_deref());
+            pending.extend(held.map(|name| name.trim_start_matches('.').to_owned()));
+        }
+    }
+    assert!(wrong.is_empty(), "requests let through unchecked that have rules: {wrong:?}");
 }

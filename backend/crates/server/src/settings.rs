@@ -125,6 +125,7 @@ const MEDIA_LIVE: &[&str] = &[
     "max_short_mb",
     "max_audio_mb",
     "max_file_mb",
+    "max_location_import_mb",
     "max_unused_gb",
     "daily_upload_gb",
     "max_video_hours",
@@ -616,8 +617,11 @@ mod tests {
         assert!(missing.is_empty(), "document {missing:?}");
     }
 
-    /// `tokuly.example.toml` is what `tokuly config example` writes (regenerate with
-    /// `cargo run -p tokuly-server -- config example > ../tokuly.example.toml`).
+    /// `tokuly.example.toml` is what `tokuly config example` writes. Regenerate it
+    /// from the repository root with `cargo run --manifest-path backend/Cargo.toml
+    /// -p tokuly-server -- config example > tokuly.example.toml.new && mv
+    /// tokuly.example.toml.new tokuly.example.toml`: a redirect straight into the
+    /// file empties it when the build fails.
     #[test]
     fn the_example_file_is_current() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tokuly.example.toml");
@@ -625,7 +629,7 @@ mod tests {
         let generated = settings::file::example(&registry().unwrap());
         assert!(
             current == generated,
-            "tokuly.example.toml is out of date: run `tokuly config example > tokuly.example.toml` from the repository root"
+            "tokuly.example.toml is out of date: run `cargo run --manifest-path backend/Cargo.toml -p tokuly-server -- config example > tokuly.example.toml.new && mv tokuly.example.toml.new tokuly.example.toml` from the repository root"
         );
     }
 

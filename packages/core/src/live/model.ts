@@ -9,6 +9,14 @@ import { formatCoins } from "../wallet/format.js";
  * hidden. No UI, no network.
  */
 
+/** `chatRole.<key>` names a badge next to a chat author or a viewer; plain viewers have none. */
+export const CHAT_ROLE_KEYS: Partial<Record<live.ChatRole, "subscriber" | "moderator" | "owner">> =
+  {
+    [live.ChatRole.SUBSCRIBER]: "subscriber",
+    [live.ChatRole.MODERATOR]: "moderator",
+    [live.ChatRole.OWNER]: "owner",
+  };
+
 // ───────────────────────────── Gifts ─────────────────────────────
 
 /** The tier a gift of `coins` belongs to: the highest one whose minimum it reaches. */

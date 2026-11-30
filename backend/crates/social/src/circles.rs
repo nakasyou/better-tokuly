@@ -17,7 +17,7 @@ use std::{collections::HashSet, time::Duration};
 
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Transaction};
-use tokuly_core::{events, prelude::*};
+use tokuly_core::{db, events, prelude::*};
 use tokuly_identity::users;
 use tokuly_proto::{
     common::PageInfo,
@@ -225,11 +225,6 @@ fn normalize_emoji(input: &str) -> AppResult<String> {
 
 fn color_code(color: Option<CircleColor>) -> i16 {
     color.unwrap_or(CircleColor::CIRCLE_COLOR_UNSPECIFIED) as i16
-}
-
-/// A `LIKE` pattern matching `query` anywhere, with its wildcards escaped.
-fn contains_pattern(query: &str) -> String {
-    format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
 }
 
 /// Takes, for the rest of the transaction, the lock that serializes changes
@@ -638,7 +633,7 @@ impl Social {
         .bind(owner)
         .bind(circle_id)
         .bind(query.is_empty())
-        .bind(contains_pattern(query))
+        .bind(db::like_contains(query))
         .bind(after)
         .bind(page.fetch())
         .fetch_all(&self.core.db)

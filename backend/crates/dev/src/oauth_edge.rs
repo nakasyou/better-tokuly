@@ -35,6 +35,8 @@ const RESPONSE_MEMBERS: &[(&str, SecretKind)] = &[
 pub(crate) enum Endpoint {
     Token,
     Revocation,
+    /// RFC 7662: its `token` is an access or a refresh token, as revocation's.
+    Introspection,
     DeviceAuthorization,
 }
 
@@ -42,7 +44,7 @@ impl Endpoint {
     fn parameters(self) -> &'static [(&'static str, &'static [SecretKind])] {
         match self {
             Self::Token => TOKEN_PARAMETERS,
-            Self::Revocation => REVOCATION_PARAMETERS,
+            Self::Revocation | Self::Introspection => REVOCATION_PARAMETERS,
             Self::DeviceAuthorization => &[],
         }
     }

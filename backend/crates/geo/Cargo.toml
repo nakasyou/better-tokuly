@@ -32,7 +32,7 @@ clickhouse.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 # Positions round-trip through JSON (Valkey state, frozen pins in jsonb): they must come back bit for bit.
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
 uuid.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
@@ -48,6 +48,10 @@ polyline.workspace = true
 tzf-rs.workspace = true
 # Bundled boundary and gazetteer data is gzip-compressed.
 flate2 = "1.1"
+# Location history imports: GPX files, and Takeout archives.
+gpx.workspace = true
+time.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 # A gateway and a WebSocket client, to see subscriptions end.

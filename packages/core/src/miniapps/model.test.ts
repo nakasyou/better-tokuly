@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it } from "vitest";
 import {
   admit,
@@ -10,6 +11,7 @@ import {
   personOf,
   QUIET_AFTER_NO_MS,
   readMiniAppLink,
+  requestSignIn,
 } from "./model";
 
 const ID = "0193b7a2-1c2d-7e3f-8a9b-0c1d2e3f4a5b";
@@ -171,5 +173,34 @@ describe("opening", () => {
       launch: { path: "/?total=3600", language: "en" },
     });
     expect(opening({ ...base, cardPath: "//evil.example/" }).src).toBe(base.launchUrl);
+  });
+});
+
+describe("requestSignIn", () => {
+  const refused = (reason: string) => async () => {
+    throw new ConnectError("no", Code.FailedPrecondition, { "x-tokuly-error": reason });
+  };
+
+  it("hands back the server's code for the mini app and challenge asked", async () => {
+    const asked: unknown[] = [];
+    const answer = await requestSignIn(
+      async (request) => {
+        asked.push(request);
+        return { code: "one-time" };
+      },
+      ID,
+      "challenge",
+    );
+    expect(answer).toEqual({ code: "one-time" });
+    expect(asked).toEqual([{ appId: ID, codeChallenge: "challenge" }]);
+  });
+
+  it("says why not in the bridge's words", async () => {
+    for (const [reason, code] of [
+      ["MINI_APP_SCOPE_NOT_GRANTED", "CONSENT_DENIED"],
+      ["CODE_CHALLENGE_INVALID", "INVALID_REQUEST"],
+      ["MINI_APP_NOT_FOUND", "UNAVAILABLE"],
+    ] as const)
+      expect(await requestSignIn(refused(reason), ID, "c"), reason).toMatchObject({ error: code });
   });
 });

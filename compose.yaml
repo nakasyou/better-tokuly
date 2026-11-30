@@ -2,6 +2,7 @@
 #
 #   tools/init-env.sh          # once: writes .env with fresh secrets
 #   docker compose up -d       # then open http://localhost
+#   docker compose pull        # to update: newer images, then `up -d` again (docs/backup.md)
 #
 # The application images come prebuilt from the GitHub Container Registry
 # (TOKULY_VERSION picks the build: a release such as 0.1.0, or `edge`, the
@@ -71,8 +72,10 @@ x-backend: &backend
   build:
     context: .
     dockerfile: infra/docker/backend.Dockerfile
-  # Pull the published image; without access to the registry, build from source.
-  pull_policy: ${TOKULY_PULL_POLICY:-missing}
+  # `up` runs the image that is here: pulled when there is none, built from
+  # source when the registry cannot be reached. `docker compose pull` fetches a
+  # newer one. No `pull_policy` here or on the other images of this project:
+  # `missing` makes `pull` skip an image that is present, so `edge` never moved.
   restart: unless-stopped
   # Everything in .env (secrets such as TOKULY_VAPID_PRIVATE_KEY, and any
   # TOKULY_* override) ...
@@ -148,7 +151,6 @@ services:
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
-    pull_policy: ${TOKULY_PULL_POLICY:-missing}
     restart: unless-stopped
     mem_limit: 256m
     environment:
@@ -226,7 +228,6 @@ services:
     image: ${TOKULY_IMAGES:-ghcr.io/fa0311/better-tokuly}/postgres:${TOKULY_VERSION:-edge}
     build:
       context: infra/postgres
-    pull_policy: ${TOKULY_PULL_POLICY:-missing}
     restart: unless-stopped
     environment:
       POSTGRES_USER: tokuly
@@ -367,7 +368,6 @@ services:
     image: ${TOKULY_IMAGES:-ghcr.io/fa0311/better-tokuly}/tiles:${TOKULY_VERSION:-edge}
     build:
       context: infra/tiles
-    pull_policy: ${TOKULY_PULL_POLICY:-missing}
     restart: unless-stopped
     environment:
       TOKULY_MAP_REGION_BBOX: ${TOKULY_MAP_REGION_BBOX:-139.2,35.2,140.3,36.0}

@@ -1,8 +1,9 @@
 import { live, toMillis } from "@tokuly/api";
 import { formatClock, formatCount } from "@tokuly/core/video";
 import { Clock, Eye, Gift, Heart, TrendingUp } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useSecondTicks } from "#/lib/ticks";
 import { useRealtimeStats } from "../chat/room";
 
 const { StreamStatus } = live;
@@ -62,15 +63,4 @@ function Stat({
       <dd className="mt-0.5 truncate text-lg font-black tabular-nums">{children}</dd>
     </div>
   );
-}
-
-/** The time, a new value every second while `running`. */
-function useSecondTicks(running: boolean): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now;
 }

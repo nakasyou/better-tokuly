@@ -5,7 +5,7 @@
 //! uninstalled, unpublished or taken down). Rows are kept — the stamp may
 //! come back — but every read filters to what the user can send right now.
 use sqlx::PgExecutor;
-use tokuly_core::prelude::*;
+use tokuly_core::{db, prelude::*};
 use tokuly_proto::{common::PageInfo, stamp as pb};
 
 use crate::{
@@ -206,9 +206,9 @@ pub async fn search(
     query: &str,
     limit: usize,
 ) -> AppResult<Vec<StampView>> {
-    let name_pattern = format!("%{}%", validate::like_escape(query));
+    let name_pattern = db::like_contains(query);
     let word = validate::normalize_word(query);
-    let keyword_prefix = word.as_deref().map(|word| format!("{}%", validate::like_escape(word)));
+    let keyword_prefix = word.as_deref().map(db::like_prefix);
     // Fetch more than asked for: some candidates may not be sendable (e.g. unreviewed stamps).
     let fetch = (limit * 2) as i64;
     let rows: Vec<StampView> = sqlx::query_as(concat!(

@@ -314,13 +314,16 @@ export function reasonOf(rule: v.GenericSchema, value: unknown): string | undefi
 /** A form whose fields can be marked refused (`refuseFields`). */
 interface RefusableForm<Name extends string> {
   setFieldMeta(name: Name, update: (meta: AnyFieldLikeMetaBase) => AnyFieldLikeMetaBase): void;
+  getFieldInfo(name: Name): { instance: unknown };
 }
 
 /**
  * Puts a refusal of the server under the field it is about (`fieldOf`
  * reason → field), where it stays until that field's value changes (or the
  * form is sent again, which asks the server anew). Returns the text to show
- * for the whole form instead when no field takes the reason.
+ * for the whole form instead when no field takes the reason, or the field
+ * is not on screen (folded away: form-core keeps no errors of a field that
+ * is not mounted, so the refusal would show nowhere).
  *
  * It is the field's `onServer` error, which form-core clears on a change and
  * a submit of a field with a rule (`fieldOf` names only such fields);
@@ -335,7 +338,8 @@ export function refuseFields<Name extends string>(
 ): string | undefined {
   const reason = errorReason(error);
   const field = reason ? fieldOf[reason] : undefined;
-  if (!field || !reason) return errorMessage(error, { namespace });
+  if (!field || !reason || !form.getFieldInfo(field).instance)
+    return errorMessage(error, { namespace });
   form.setFieldMeta(field, (meta) => ({
     ...meta,
     errorMap: { ...meta.errorMap, onServer: reason },

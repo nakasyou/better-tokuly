@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use sqlx::{Postgres, Transaction};
-use tokuly_core::{events as core_events, ids::random_base62, outbound, prelude::*};
+use tokuly_core::{db, events as core_events, ids::random_base62, outbound, prelude::*};
 use tokuly_proto::{
     common::PageInfo,
     community::{self as pb, MemberRole, MembershipStatus, ModerationAction, Permission},
@@ -523,7 +523,7 @@ impl Community {
         .bind(access.community.id)
         .bind(role)
         .bind(&query)
-        .bind(text::like_pattern(&query))
+        .bind(db::like_contains(&query))
         .bind(&blocked)
         .bind(after_role)
         .bind(after_joined)

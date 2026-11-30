@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
-use tokuly_core::prelude::*;
+use tokuly_core::{db, prelude::*};
 use tokuly_media::assets::image_from_json;
 use tokuly_proto::{common::UserSummary, identity::*};
 
@@ -250,14 +250,14 @@ impl ProfileService for Identity {
             let page = Page::from_view(request.page.as_option(), 50);
             let offset: i64 = page.decode()?.unwrap_or(0);
             // Exact handle first, then prefix matches, then fuzzy (trigram) matches.
-            let pattern = format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+            let pattern = db::like_contains(query);
             let mut rows: Vec<SearchRow> = sqlx::query_as(
                 "SELECT id, handle::text AS handle, display_name, avatar, avatar_video_url, verified
              FROM users
              WHERE deleted_at IS NULL AND banned_at IS NULL
                AND (handle::text ILIKE $2 OR display_name ILIKE $2 OR handle::text % $1 OR display_name % $1)
              ORDER BY (handle = $1::citext) DESC,
-                      (handle::text ILIKE $1 || '%') DESC,
+                      (handle::text ILIKE $5) DESC,
                       greatest(similarity(handle::text, $1), similarity(display_name, $1)) DESC,
                       id
              LIMIT $3 OFFSET $4",
@@ -266,6 +266,8 @@ impl ProfileService for Identity {
             .bind(&pattern)
             .bind(page.fetch())
             .bind(offset)
+            // The prefix boost takes the query literally too (it used to be `$1 || '%'`).
+            .bind(db::like_prefix(query))
             .fetch_all(&self.core.db)
             .await
             .map_err(AppError::from)?;

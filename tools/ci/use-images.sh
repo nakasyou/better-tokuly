@@ -6,8 +6,8 @@
 #     tools/ci/use-images.sh backend=ghcr.io/…/ci-backend:sha-… web=ghcr.io/…/web:edge …
 #
 # Each image is pulled unless it is already here (loaded from an artifact, for
-# pull requests from forks), then tagged. Run the stack with
-# TOKULY_PULL_POLICY=never so that nothing else is fetched.
+# pull requests from forks), then tagged. `docker compose up` runs an image that
+# is here as it is.
 set -euo pipefail
 : "${TOKULY_IMAGES:?}" "${TOKULY_VERSION:?}"
 

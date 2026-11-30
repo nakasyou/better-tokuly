@@ -12,6 +12,8 @@ Copy the first rule into the brief word for word: a link to it is not enough, ag
   (`docs/events/<domain>.md`), and for backend work `docs/agents/backend-checklist.md` (binding).
 - **Style**: match the code, READMEs and docs as of commit `060b8f66`. READMEs and docs don't grow;
   new detail goes into `docs/` at the same density.
+- **Never end your turn with only a plan**: when told what to do next, start it in the same turn and keep
+  going item after item; a reply that only says what you will do leaves you idle until someone notices.
 - **Never end your turn while waiting**: a build, test or CI run you are waiting on wakes nobody when
   it finishes. Wait inside a command (`timeout 590 sh -c 'while kill -0 $PID; do sleep 15; done'`,
   repeated) or report what is left, with the run id; "I'll continue when it finishes" stalls the work.

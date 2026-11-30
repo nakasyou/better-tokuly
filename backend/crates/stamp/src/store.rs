@@ -2,7 +2,7 @@
 //! All of them only ever return published packs.
 use serde::{Deserialize, Serialize};
 use sqlx::QueryBuilder;
-use tokuly_core::{page::encode_cursor, prelude::*};
+use tokuly_core::{db, page::encode_cursor, prelude::*};
 use tokuly_proto::{common::PageInfo, stamp as pb};
 
 use crate::{
@@ -116,8 +116,8 @@ pub async fn search(
     // The query as a tag, when it is a single word.
     let tag: Vec<String> = validate::normalize_word(query).into_iter().collect();
     let text = query.trim_start_matches('#');
-    let contains = format!("%{}%", validate::like_escape(text));
-    let starts_with = format!("{}%", validate::like_escape(text));
+    let contains = db::like_contains(text);
+    let starts_with = db::like_prefix(text);
 
     let mut sql = QueryBuilder::new(concat!(
         "SELECT ",

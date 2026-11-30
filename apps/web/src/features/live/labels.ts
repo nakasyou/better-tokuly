@@ -61,11 +61,7 @@ export function isOpenVisibility(visibility: common.Visibility): boolean {
 }
 
 /** `chatRole.<key>` names a badge next to a chat author; viewers have none. */
-export const ROLE_KEYS: Partial<Record<live.ChatRole, string>> = {
-  [live.ChatRole.SUBSCRIBER]: "subscriber",
-  [live.ChatRole.MODERATOR]: "moderator",
-  [live.ChatRole.OWNER]: "owner",
-};
+export { CHAT_ROLE_KEYS as ROLE_KEYS } from "@tokuly/core/live";
 
 /** `endReason.<key>` says why a stream ended. */
 export const END_REASON_KEYS: Partial<Record<live.EndReason, string>> = {

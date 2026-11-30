@@ -71,6 +71,9 @@ export default {
     submit: "配信を作る",
     submitScheduled: "配信を予約する",
   },
+  edit: {
+    audienceOnWeb: "公開範囲（サークル・親しい友達）は Web 版で変えられます。",
+  },
   stream: {
     ingest: "配信ソフトの設定",
     goLive: "配信スタート",

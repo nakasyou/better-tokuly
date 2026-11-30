@@ -1,5 +1,6 @@
 import { type common, fromDate, type MessageInitShape, plans, toDate } from "@tokuly/api";
 import type { i18n as I18n } from "i18next";
+import * as v from "valibot";
 import {
   addDays,
   combine,
@@ -10,6 +11,7 @@ import {
   todayYmd,
   ymd,
 } from "./dates";
+import { capacityRule, planTitleRule } from "./rules";
 
 /**
  * A plan's rules and its form: who may do what, how the time of a plan is
@@ -161,12 +163,13 @@ export function formFromDraft(
   };
 }
 
-/** Why the form cannot be sent yet, as a key of the `plan.form.errors` strings; `null` when it can. */
-export function formProblem(
-  value: PlanFormValue,
-  zone: string,
-): "title" | "date" | "time" | "end" | "capacity" | null {
-  if (!value.title.trim()) return "title";
+/**
+ * What is wrong with the time of the form, as a key of the `plan.form.errors`
+ * strings; `null` when nothing is. A day is needed unless the time is to be
+ * decided, a time when the plan has one, and an end after the start, at most
+ * 31 days later (`plan.rs`).
+ */
+export function timeProblem(value: PlanFormValue, zone: string): "date" | "time" | "end" | null {
   if (value.when !== "tbd" && !value.date) return "date";
   if (value.when === "time" && !combine(value.date, value.time, zone)) return "time";
   if (value.when !== "tbd" && value.hasEnd) {
@@ -189,8 +192,22 @@ export function formProblem(
         return "end";
     }
   }
-  if (value.capacity && !(Number.isInteger(Number(value.capacity)) && Number(value.capacity) >= 1))
-    return "capacity";
+  return null;
+}
+
+/**
+ * Why the form cannot be sent yet, as a key of the `plan.form.errors` strings;
+ * `null` when it can. The rules of `./rules` and `timeProblem`, for a form
+ * that shows one problem at a time (the app's).
+ */
+export function formProblem(
+  value: PlanFormValue,
+  zone: string,
+): "title" | "date" | "time" | "end" | "capacity" | null {
+  if (!v.is(planTitleRule, value.title)) return "title";
+  const time = timeProblem(value, zone);
+  if (time) return time;
+  if (!v.is(capacityRule, value.capacity)) return "capacity";
   return null;
 }
 

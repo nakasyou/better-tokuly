@@ -1,0 +1,67 @@
+{
+  "timelineObjects": [
+    {
+      "placeVisit": {
+        "location": {
+          "latitudeE7": 356812360,
+          "longitudeE7": 1397671250,
+          "placeId": "ChIJ-fixture-tokyo-station",
+          "address": "東京都千代田区丸の内1丁目",
+          "name": "東京駅",
+          "sourceInfo": { "deviceTag": 1234567890 },
+          "locationConfidence": 91.2,
+          "accuracyMetres": 30
+        },
+        "duration": { "startTimestamp": "2021-03-06T00:00:00Z", "endTimestamp": "2021-03-06T01:30:00Z" },
+        "placeConfidence": "HIGH_CONFIDENCE",
+        "placeVisitType": "SINGLE_PLACE"
+      }
+    },
+    {
+      "activitySegment": {
+        "startLocation": { "latitudeE7": 356812360, "longitudeE7": 1397671250 },
+        "endLocation": { "latitudeE7": 356852000, "longitudeE7": 1397528000 },
+        "duration": { "startTimestamp": "2021-03-06T01:30:00Z", "endTimestamp": "2021-03-06T02:00:00Z" },
+        "distance": 1500,
+        "activityType": "WALKING",
+        "confidence": "HIGH",
+        "activities": [{ "activityType": "WALKING", "probability": 92.5 }],
+        "waypointPath": {
+          "waypoints": [
+            { "latE7": 356812360, "lngE7": 1397671250 },
+            { "latE7": 356835000, "lngE7": 1397600000 },
+            { "latE7": 356852000, "lngE7": 1397528000 }
+          ],
+          "source": "INFERRED",
+          "travelMode": "WALK"
+        },
+        "simplifiedRawPath": {
+          "points": [
+            { "latE7": 356820000, "lngE7": 1397640000, "accuracyMeters": 12, "timestamp": "2021-03-06T01:40:00Z" },
+            { "latE7": 356840000, "lngE7": 1397570000, "accuracyMeters": 9, "timestamp": "2021-03-06T01:50:00Z" }
+          ]
+        }
+      }
+    },
+    {
+      "activitySegment": {
+        "startLocation": { "latitudeE7": 355493000, "longitudeE7": 1397798000 },
+        "endLocation": { "latitudeE7": 427752000, "longitudeE7": 1416924000 },
+        "duration": { "startTimestamp": "2021-03-07T00:00:00Z", "endTimestamp": "2021-03-07T01:40:00Z" },
+        "activityType": "FLYING",
+        "waypointPath": { "waypoints": [{ "latE7": 400000000, "lngE7": 1400000000 }] }
+      }
+    },
+    {
+      "placeVisit": {
+        "location": {
+          "latitudeE7": 357147650,
+          "longitudeE7": 1397745000,
+          "placeId": "ChIJ-fixture-home",
+          "semanticType": "TYPE_HOME"
+        },
+        "duration": { "startTimestampMs": "1615150800000", "endTimestampMs": "1615186800000" }
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-# バックアップとリストア
+# バックアップ・リストア・アップデート
 
 1 台の Docker Compose で動かしているときの手順です。アップデートの前には必ずバックアップを取ります。
 
@@ -29,6 +29,23 @@ tools/restore.sh backups/2026-11-27T040000   # 新しいマシンで: データ�
   マイグレーションの適用済みのデータベースを拒みます）。戻すときは、アップデート前のバックアップからリストアします。
 - **バックアップには秘密鍵がすべて入っています。** 作るディレクトリは所有者しか読めません。マシンの外に置くときは、
   `age` や `gpg` で暗号化してから自分で運びます（スクリプトはどこにも送りません）。
+
+## アップデート
+
+`compose.yaml` とイメージは同じ版にそろえます。
+
+```sh
+tools/backup.sh          # 先にバックアップ
+git pull                 # compose.yaml とスクリプトを新しくする（edge なら main）
+tools/init-env.sh        # 新しい版が使う秘密を .env に足す（ほかは変えない）
+docker compose pull      # 新しいイメージを取ってくる
+docker compose up -d     # 入れ替える（tokuly migrate が先に走る）
+```
+
+- `docker compose up -d` だけでは、手元にあるイメージのまま動きます。新しくするのは `docker compose pull` です。
+- リリースで動かしているときは、`git pull` の代わりにその版のキットの `compose.yaml` を使い、`.env` の
+  `TOKULY_VERSION` をその版にします。
+- このチェックアウトから作るとき（`docker compose up -d --build`）は、`pull` の代わりに `--build` で作り直します。
 
 ## リストア
 

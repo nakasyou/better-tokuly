@@ -13,15 +13,30 @@ env:
       PASSWORD: ${PASSWORD}
 
 # The friends' timeline has the friend's note; a like shows at once.
-- runFlow:
-    file: ../subflows/open-tab.yaml
-    env: { TAB: tab-notes }
+- tapOn: { id: "tab-notes" }
 - extendedWaitUntil:
     visible: ${output.friendNote}
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 04-notes
 - tapOn: { id: "note-like" }
+
+# Into a new clip from its sheet. The sheet stays above the keyboard with its title
+# in view, and the first tap on "create" counts though the keyboard is open (#975).
+- tapOn: { id: "note-more" }
+- tapOn: { id: "sheet-clip" }
+- tapOn: { id: "clip-new-name" }
+- inputText: "favorites"
+- assertVisible: "(Add to clip|クリップに追加)"
+- tapOn: { id: "clip-create" }
+- extendedWaitUntil:
+    visible: "📎 favorites"
+    timeout: 15000
+# A tap above the sheet closes it.
+- tapOn:
+    point: 50%, 15%
+- waitForAnimationToEnd
+- assertNotVisible: { id: "clip-sheet" }
 
 # The note's thread; the first reply asks for the rules, then goes out.
 - tapOn: ${output.friendNote}

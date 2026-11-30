@@ -28,6 +28,29 @@ function tokyoDay(offset = 0): string {
   );
 }
 
+test("the plan form says what is wrong under each field before sending", async ({
+  page,
+  me: _me,
+}) => {
+  await page.goto("/plans/new");
+  // A day, but none chosen; and a capacity of nobody.
+  await page.getByRole("radio", { name: "日にちだけ" }).click();
+  await page.getByRole("button", { name: "こまかい設定" }).click();
+  await page.getByLabel("定員").fill("0");
+  await page.getByRole("button", { name: "この予定でさそう！" }).click();
+  await expect(page.getByText("タイトルを書いてね")).toBeVisible();
+  await expect(page.getByText("日にちをえらんでね")).toBeVisible();
+  await expect(page.getByText("定員は1〜10,000人にしてね")).toBeVisible();
+  await expect(page).toHaveURL(/\/plans\/new$/);
+
+  // Fixed, the words go.
+  await page.getByLabel("なにする？").fill("放課後カラオケ");
+  await page.getByLabel("日にち").fill(tokyoDay(3));
+  await page.getByLabel("定員").fill("8");
+  await expect(page.getByText("日にちをえらんでね")).toBeHidden();
+  await expect(page.getByText("定員は1〜10,000人にしてね")).toBeHidden();
+});
+
 test("ひま: two taps set it, a friend sees it live and answers in one tap", async ({
   page,
   request,

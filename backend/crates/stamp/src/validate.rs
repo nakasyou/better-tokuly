@@ -154,11 +154,6 @@ pub fn reason(input: &str) -> AppResult<String> {
     Ok(text.to_owned())
 }
 
-/// Escapes `%`, `_` and `\` so user text can be embedded in a `LIKE` pattern.
-pub fn like_escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +235,5 @@ mod tests {
         assert_eq!(search_query(&"q".repeat(65)).unwrap_err().reason, "QUERY_TOO_LONG");
         assert_eq!(reason(" ").unwrap_err().reason, "REASON_REQUIRED");
         assert_eq!(reason(" 権利侵害 ").unwrap(), "権利侵害");
-        assert_eq!(like_escape("50%_off\\"), "50\\%\\_off\\\\");
     }
 }

@@ -256,6 +256,7 @@ export default {
     emptyTitle: "Nobody is here yet",
     emptyBody: "Share the stream and call your friends over!",
     endedTitle: "The stream has ended",
+    notYetTitle: "Once you're on air, the people watching show up here",
   },
   moderation: {
     title: "Chat moderation",
@@ -361,6 +362,8 @@ export default {
     option: "Option {{number}}",
     addOption: "Add an option",
     removeOption: "Remove option {{number}}",
+    tooLong: "Up to {{max}} characters",
+    duplicate: "Same as another option",
     duration: "Open for",
     seconds: "{{count}} s",
     minutes: "{{count}} min",
@@ -619,6 +622,7 @@ export default {
     net: "you get {{coins}}",
     viewers: "Viewers over time",
     viewersChart: "Viewers",
+    peakMark: "Peak {{formatted}}",
   },
   overlays: {
     title: "OBS overlays",

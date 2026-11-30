@@ -7,14 +7,10 @@
 use chrono::{DateTime, Utc};
 use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
 use sqlx::PgConnection;
-use tokuly_core::{flags::Flag, prelude::*};
+use tokuly_core::{db, flags::Flag, prelude::*};
 use tokuly_proto::admin::*;
 
-use crate::{
-    Admin,
-    audit::{Audit, escape_like},
-    staff::Staff,
-};
+use crate::{Admin, audit::Audit, staff::Staff};
 
 const DESCRIPTION_MAX_CHARS: usize = 500;
 const ALLOW_LIST_MAX: usize = 1000;
@@ -171,7 +167,7 @@ impl FeatureFlagService for Admin {
         handle(async {
             Staff::admin(&ctx)?;
             let page = Page::from_view(request.page.as_option(), 200);
-            let pattern = format!("%{}%", escape_like(request.query.trim()));
+            let pattern = db::like_contains(request.query.trim());
             let mut rows: Vec<FlagRow> = sqlx::query_as(concat!(
                 "SELECT ",
                 flag_columns!(),

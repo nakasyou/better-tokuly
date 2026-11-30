@@ -88,6 +88,19 @@ function scheduledMs(draft: Draft, zone: string): number | undefined {
   return zonedMoment(draft.date, hours * 60 + minutes, zone);
 }
 
+/**
+ * The start to send when a stream is changed: only one the streamer moved.
+ * The fields show minutes, so the stored start sent back would lose its
+ * seconds, and a start already past (a streamer running late who fixes the
+ * title) would be refused with the whole edit.
+ */
+function movedStart(draft: Draft, storedMs: number | undefined, zone: string): number | undefined {
+  const at = scheduledMs(draft, zone);
+  if (at === undefined || storedMs === undefined) return at;
+  const stored = clockParts(storedMs, zone);
+  return stored.date === draft.date && stored.time === draft.time ? undefined : at;
+}
+
 const tagsOf = (text: string) =>
   text
     .split(/[,、\s]+/)
@@ -151,6 +164,12 @@ function StreamForm({ stream, channelId }: { stream?: live.Stream; channelId: st
           })
         ).stream;
       }
+      const storedScheduledAt = stream.summary?.scheduledAt;
+      const moved = movedStart(
+        draft,
+        storedScheduledAt ? toMillis(storedScheduledAt) : undefined,
+        zone,
+      );
       // An ended stream keeps accepting its title, description and visibility; the rest is history.
       if (ended)
         return (
@@ -169,8 +188,8 @@ function StreamForm({ stream, channelId }: { stream?: live.Stream; channelId: st
           streamId: stream.summary?.id ?? "",
           tags: create(live.TagListSchema, { tags: tagsOf(draft.tags) }),
           thumbnailAssetId: draft.thumbnailAssetId,
-          // The schedule and auto-start are fixed once the stream is on air.
-          scheduledAt: started || at === undefined ? undefined : timestampFromMs(at),
+          // The schedule and auto-start are fixed once the stream is on air; the start goes only when moved.
+          scheduledAt: started || moved === undefined ? undefined : timestampFromMs(moved),
           clearSchedule: !started && !draft.scheduled && Boolean(stream.summary?.scheduledAt),
           lowLatency: draft.lowLatency,
           dvrEnabled: draft.dvrEnabled,

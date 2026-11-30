@@ -32,6 +32,10 @@ pub enum ContentClass {
     Subtitle,
     /// A ZIP archive (dotLottie stamps are ZIP files).
     Zip,
+    /// A JSON document (Google location history exports).
+    Json,
+    /// A GPX track or waypoint file.
+    Gpx,
     Other,
 }
 
@@ -81,6 +85,7 @@ pub fn max_bytes(cfg: &MediaConfig, purpose: AssetPurpose, declared: ContentClas
         ASSET_PURPOSE_SHORT => cfg.max_short_mb,
         ASSET_PURPOSE_CHAT_AUDIO => cfg.max_audio_mb,
         ASSET_PURPOSE_CHAT_FILE => cfg.max_file_mb,
+        ASSET_PURPOSE_LOCATION_IMPORT => cfg.max_location_import_mb,
         ASSET_PURPOSE_SUBTITLE => return Some(MAX_SUBTITLE_BYTES),
         // Live archives are produced by the server (`create_asset_from_file`).
         ASSET_PURPOSE_LIVE_ARCHIVE | ASSET_PURPOSE_UNSPECIFIED => return None,
@@ -130,6 +135,7 @@ pub fn resolve(purpose: AssetPurpose, class: ContentClass) -> Option<AssetKind> 
         (ASSET_PURPOSE_CHAT_AUDIO, Audio | AvContainer) => Some(ASSET_KIND_AUDIO),
         (ASSET_PURPOSE_CHAT_FILE, _) => Some(ASSET_KIND_FILE),
         (ASSET_PURPOSE_SUBTITLE, Subtitle) => Some(ASSET_KIND_FILE),
+        (ASSET_PURPOSE_LOCATION_IMPORT, Zip | Json | Gpx) => Some(ASSET_KIND_FILE),
         _ => None,
     }
 }
@@ -171,6 +177,7 @@ pub fn max_duration_seconds(cfg: &MediaConfig, purpose: AssetPurpose) -> Option<
         | ASSET_PURPOSE_COMMUNITY_BANNER
         | ASSET_PURPOSE_MOMENT
         | ASSET_PURPOSE_REALMOJI
+        | ASSET_PURPOSE_LOCATION_IMPORT
         | ASSET_PURPOSE_UNSPECIFIED => None,
     }
 }
@@ -281,6 +288,8 @@ pub fn classify_declared(content_type: &str, file_name: &str) -> Sniffed {
         "image/jpeg" | "image/jpg" | "image/png" | "image/apng" | "image/webp" | "image/gif" => ContentClass::Image,
         "text/vtt" | "application/x-subrip" | "text/srt" => ContentClass::Subtitle,
         "application/zip" | "application/x-zip-compressed" | LOTTIE_CONTENT_TYPE => ContentClass::Zip,
+        "application/json" => ContentClass::Json,
+        "application/gpx+xml" => ContentClass::Gpx,
         t if t.starts_with("video/") => ContentClass::AvContainer,
         t if t.starts_with("audio/") => ContentClass::Audio,
         "" | OCTET_STREAM | "text/plain" => match extension.as_str() {
@@ -289,6 +298,8 @@ pub fn classify_declared(content_type: &str, file_name: &str) -> Sniffed {
             "mp3" | "m4a" | "aac" | "ogg" | "oga" | "opus" | "wav" | "flac" | "amr" => ContentClass::Audio,
             "vtt" | "srt" => ContentClass::Subtitle,
             "lottie" | "zip" => ContentClass::Zip,
+            "json" => ContentClass::Json,
+            "gpx" => ContentClass::Gpx,
             _ => ContentClass::Other,
         },
         _ => ContentClass::Other,
@@ -299,6 +310,10 @@ pub fn classify_declared(content_type: &str, file_name: &str) -> Sniffed {
 
 /// Detects what `prefix` (the first [`SNIFF_BYTES`] of an upload) is.
 pub fn sniff(prefix: &[u8]) -> Sniffed {
+    // Text formats first: `infer` takes any XML for `text/xml`.
+    if let Some(sniffed) = sniff_location_history(prefix) {
+        return sniffed;
+    }
     if let Some(kind) = infer::get(prefix) {
         let mime = kind.mime_type();
         let class = match kind.matcher_type() {
@@ -323,6 +338,33 @@ pub fn sniff(prefix: &[u8]) -> Sniffed {
 
 fn looks_like_text(prefix: &[u8]) -> bool {
     !prefix.is_empty() && !prefix.contains(&0)
+}
+
+/// JSON (an object or a list) and GPX (XML whose root element is `gpx`).
+/// Only the start is read: whether the rest is valid is for whoever parses it.
+fn sniff_location_history(prefix: &[u8]) -> Option<Sniffed> {
+    if !looks_like_text(prefix) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(prefix);
+    let mut text = text.trim_start_matches('\u{feff}').trim_start();
+    if text.starts_with(['{', '[']) {
+        return Some(Sniffed::new(ContentClass::Json, "application/json"));
+    }
+    // Past the XML declaration, processing instructions and comments.
+    loop {
+        let rest = if let Some(rest) = text.strip_prefix("<?") {
+            rest.split_once("?>")?.1
+        } else if let Some(rest) = text.strip_prefix("<!--") {
+            rest.split_once("-->")?.1
+        } else {
+            break;
+        };
+        text = rest.trim_start();
+    }
+    let root = text.strip_prefix("<gpx")?;
+    root.starts_with(|c: char| c.is_whitespace() || c == '>')
+        .then(|| Sniffed::new(ContentClass::Gpx, "application/gpx+xml"))
 }
 
 /// WebVTT starts with its magic word; SubRip has no magic, so the first cue
@@ -398,6 +440,19 @@ mod tests {
     }
 
     #[test]
+    fn location_history_is_recognised_by_its_start() {
+        assert_eq!(sniff(b"{\"locations\": [").class, ContentClass::Json);
+        assert_eq!(sniff("\u{feff}\n  [{\"startTime\": \"".as_bytes()).class, ContentClass::Json);
+        let gpx = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- exported -->\n<gpx version=\"1.1\" creator=\"x\">";
+        assert_eq!(sniff(gpx).content_type, "application/gpx+xml");
+        assert_eq!(sniff(b"<gpx>").class, ContentClass::Gpx);
+        assert_eq!(sniff(b"<?xml version=\"1.0\"?><kml>").class, ContentClass::Other);
+        assert_eq!(sniff(b"<gpxish/>").class, ContentClass::Other);
+        assert_eq!(classify_declared("", "Records.json").class, ContentClass::Json);
+        assert_eq!(classify_declared("application/gpx+xml", "walk").class, ContentClass::Gpx);
+    }
+
+    #[test]
     fn purposes_only_take_their_own_kind_of_content() {
         use AssetPurpose::*;
         assert_eq!(resolve(ASSET_PURPOSE_AVATAR, ContentClass::Image), Some(AssetKind::ASSET_KIND_IMAGE));
@@ -408,6 +463,12 @@ mod tests {
         assert_eq!(resolve(ASSET_PURPOSE_CHAT_FILE, ContentClass::Other), Some(AssetKind::ASSET_KIND_FILE));
         assert_eq!(resolve(ASSET_PURPOSE_SUBTITLE, ContentClass::Other), None);
         assert_eq!(resolve(ASSET_PURPOSE_STAMP, ContentClass::Zip), Some(AssetKind::ASSET_KIND_FILE));
+        for history in [ContentClass::Zip, ContentClass::Json, ContentClass::Gpx] {
+            assert_eq!(resolve(ASSET_PURPOSE_LOCATION_IMPORT, history), Some(AssetKind::ASSET_KIND_FILE));
+        }
+        assert_eq!(resolve(ASSET_PURPOSE_LOCATION_IMPORT, ContentClass::Image), None);
+        assert_eq!(resolve(ASSET_PURPOSE_LOCATION_IMPORT, ContentClass::Other), None);
+        assert_eq!(resolve(ASSET_PURPOSE_SUBTITLE, ContentClass::Json), None);
         assert_eq!(resolve(ASSET_PURPOSE_UNSPECIFIED, ContentClass::Image), None);
         for picture in [
             ASSET_PURPOSE_COMMENT_IMAGE,

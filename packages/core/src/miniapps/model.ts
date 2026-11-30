@@ -1,3 +1,4 @@
+import { errorReason } from "@tokuly/api";
 import type * as dev from "@tokuly/api/gen/tokuly/dev/v1/dev_pb.js";
 import {
   type Call,
@@ -193,4 +194,33 @@ export function opening({
       grantedScopes: granted.filter((scope): scope is Scope => requested.includes(scope)),
     },
   };
+}
+
+/** The bridge's answer to a `requestSignIn` the person may make: the server's one-time code, or why not. */
+export type SignInAnswer = { code: string } | { error: ErrorCode; message: string };
+
+/**
+ * Asks the server for a mini app's sign-in code (`StartMiniAppSignIn`) and
+ * says what the bridge answers: the code, or the reason in the bridge's
+ * words. The code goes nowhere else: the host posts it to the mini app's
+ * approved origin only.
+ */
+export async function requestSignIn(
+  start: (request: { appId: string; codeChallenge: string }) => Promise<{ code: string }>,
+  appId: string,
+  codeChallenge: string,
+): Promise<SignInAnswer> {
+  try {
+    const { code } = await start({ appId, codeChallenge });
+    return { code };
+  } catch (error) {
+    switch (errorReason(error)) {
+      case "MINI_APP_SCOPE_NOT_GRANTED":
+        return { error: "CONSENT_DENIED", message: "the person has not granted account" };
+      case "CODE_CHALLENGE_INVALID":
+        return { error: "INVALID_REQUEST", message: "codeChallenge is not an S256 challenge" };
+      default:
+        return { error: "UNAVAILABLE", message: "no sign-in code could be made" };
+    }
+  }
 }

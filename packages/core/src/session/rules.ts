@@ -68,9 +68,23 @@ export const emailRule = v.pipe(
 /**
  * A new password: its length in code points, as `SignUpRequest.password`'s
  * proto rules say (`PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`). Reset and
- * change carry the same rules. Too common a password stays the server's.
+ * change carry the same rules in their own requests, read from there below,
+ * so a form follows its own request if they ever part. Too common a
+ * password stays the server's.
  */
 export const newPasswordRule = protoStringRule(identity.SignUpRequestSchema, "password");
+
+/** The new password of a reset, by `ResetPasswordRequest.new_password`'s own rules. */
+export const resetPasswordRule = protoStringRule(
+  identity.ResetPasswordRequestSchema,
+  "newPassword",
+);
+
+/** The new password of a change, by `ChangePasswordRequest.new_password`'s own rules. */
+export const changePasswordRule = protoStringRule(
+  identity.ChangePasswordRequestSchema,
+  "newPassword",
+);
 /** A date of birth as a date field gives it (`YYYY-MM-DD`), and not after `today` (the same form). */
 export function birthdateRule(today: string) {
   return v.pipe(

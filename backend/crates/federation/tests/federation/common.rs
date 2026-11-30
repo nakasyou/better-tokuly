@@ -4,8 +4,11 @@
 
 use std::{
     collections::HashMap,
-    net::SocketAddr,
-    sync::{Arc, Mutex},
+    net::{Ipv4Addr, SocketAddr},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
 };
 
 use async_trait::async_trait;
@@ -381,6 +384,22 @@ struct RemoteState {
     received: Mutex<Vec<Received>>,
 }
 
+/// An address in 127.0.0.0/8 no other `Remote` of this run has. The tests
+/// share one database, and the app keeps what it learns about a server by its
+/// host: cached actors and keys, instance policies, counters. A port alone is
+/// not enough: once a test's server is gone the kernel may hand its port to
+/// the next one, which then has the same actor URLs with new keys, and its
+/// signed deliveries are refused while the old key is cached (#801). Linux
+/// routes the whole block to `lo`; elsewhere only 127.0.0.1 is there.
+fn own_loopback_address() -> Ipv4Addr {
+    static NEXT: AtomicU16 = AtomicU16::new(1);
+    if !cfg!(target_os = "linux") {
+        return Ipv4Addr::LOCALHOST;
+    }
+    let [high, low] = NEXT.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+    Ipv4Addr::new(127, 1, high, low)
+}
+
 /// A server of the fediverse on a loopback port: actors with keys, inboxes
 /// that record what arrives.
 #[derive(Clone)]
@@ -390,7 +409,7 @@ pub struct Remote {
 
 impl Remote {
     pub async fn start() -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = tokio::net::TcpListener::bind((own_loopback_address(), 0)).await.unwrap();
         let address: SocketAddr = listener.local_addr().unwrap();
         let state = Arc::new(RemoteState {
             base: format!("http://{address}"),
@@ -613,4 +632,14 @@ async fn remote_inbox(
 async fn remote_inbox_shared(State(state): State<Arc<RemoteState>>, headers: HeaderMap, body: Bytes) -> StatusCode {
     state.received.lock().unwrap().push(Received { path: "/inbox".into(), headers, body });
     StatusCode::ACCEPTED
+}
+
+/// The app tells servers apart by host, so no two fake servers of a run may share one (#801):
+/// their addresses differ, not just their ports (a port is handed out again once freed).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn every_remote_has_a_host_of_its_own() {
+    let address = |remote: &Remote| remote.host().rsplit_once(':').unwrap().0.to_owned();
+    let (first, second) = (Remote::start().await, Remote::start().await);
+    assert_ne!(address(&first), address(&second));
 }

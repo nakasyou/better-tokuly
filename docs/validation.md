@@ -56,7 +56,10 @@ comparisons, patterns and fixed sets. About 350 move to the proto.
   plugin's `scan` and `emit` on the descriptor set it already builds (no extra binary) and includes one
   `.validate.rs` per package. Its buffa and connectrpc versions must match ours: pin it exactly and bump
   it with buffa.
-  Only messages reachable from an RPC input get validators (responses are never checked).
+  Only a request with a rule in it or below it gets a validator, with the messages it holds (its
+  validator calls theirs); the view of every other request of a service with rules gets an impl that
+  accepts it, and responses get nothing. A `tokuly-proto` test fails when a request let through that
+  way has a rule.
 - **Enforced on entry.** `#[protovalidate_buffa::connect_impl]` on a service impl validates the request
   view before the handler runs, without an owned copy. A `tokuly-proto` test fails when a service of a
   package with rules lacks it.
@@ -106,7 +109,8 @@ comparisons, patterns and fixed sets. About 350 move to the proto.
 - `buf lint` checks the annotations themselves (a `max_len` below its `min_len` fails). `buf breaking`
   (`WIRE_JSON`) ignores them: a tightened rule rejects what older clients send, so say so in the PR.
 - Build cost of the API crate (`cargo build -p tokuly-proto --all-features`, the crate rebuilt with its
-  build script, on a GitHub-hosted runner, mean of two runs) with validators for every message an RPC
-  takes and rules in `notify` only: CPU time 298 → 392 s (+31 %), wall 3:37 → 4:40, peak memory 14.3 →
-  14.7 GiB (+3 %). The plugin writes an impl for every such message and view, rules or not, so the cost
-  came with this pilot; the other domains' rules add little to it.
+  build script, on a GitHub-hosted runner, mean of two runs): validators for every message an RPC takes
+  cost +31 % CPU in the pilot (298 → 392 s). The plugin writes an owned and a view impl for every message
+  it is given, rules or not, so with every domain's rules (#742) validators only below rules cut the
+  validators from 130k to 36k generated lines, CPU time 332 → 306 s (−8 %), wall 4:26 → 3:42, peak memory
+  14.9 → 14.5 GiB.

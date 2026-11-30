@@ -3,6 +3,16 @@ import type { i18n as I18n } from "i18next";
 import { playTime } from "./text";
 
 /**
+ * A message that is nothing but the link of one of this server's mini apps
+ * (`miniAppLinkAlone`), as the caller found it: the app's name, or "" while
+ * it loads. A link whose app cannot be opened is not one: the bubble shows
+ * its address, and so does the list.
+ */
+export interface LinkedMiniApp {
+  name: string;
+}
+
+/**
  * Sentences built from messages, in the language of `i18n`: the list
  * preview, system notices, call outcomes.
  */
@@ -108,17 +118,25 @@ export function chatSentences(i18n: I18n) {
     }
   }
 
-  /** The content of a message in one line, without saying who sent it. */
+  /**
+   * The content of a message in one line, without saying who sent it; a
+   * mini app's link alone (`miniApp`) by the app's name.
+   */
   function contentText(
     message: Pick<
       chat.Message,
       "kind" | "text" | "deleted" | "attachments" | "system" | "call" | "povReply" | "stamp"
     >,
     myId: string,
+    miniApp?: LinkedMiniApp,
   ): string {
     if (message.deleted) return t("preview.deleted");
     switch (message.kind) {
       case chat.MessageKind.TEXT:
+        if (miniApp)
+          return miniApp.name
+            ? t("preview.miniApp", { name: miniApp.name })
+            : t("preview.miniAppLoading");
         return message.text.replace(/\s+/g, " ").trim();
       case chat.MessageKind.STAMP:
         return t("preview.stamp");
@@ -143,10 +161,19 @@ export function chatSentences(i18n: I18n) {
     }
   }
 
-  /** The preview under a conversation's name: "あなた: …" for own messages, the sender's name in groups. */
-  function previewText(message: chat.Message | undefined, myId: string, group: boolean): string {
+  /**
+   * The preview under a conversation's name: "あなた: …" for own messages,
+   * the sender's name in groups. `miniApp`: the message is a mini app's link
+   * alone ({@link LinkedMiniApp}).
+   */
+  function previewText(
+    message: chat.Message | undefined,
+    myId: string,
+    group: boolean,
+    miniApp?: LinkedMiniApp,
+  ): string {
     if (!message) return "";
-    const content = contentText(message, myId);
+    const content = contentText(message, myId, miniApp);
     if (
       message.kind === chat.MessageKind.SYSTEM ||
       message.kind === chat.MessageKind.CALL ||

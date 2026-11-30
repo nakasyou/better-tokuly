@@ -23,10 +23,13 @@ const PREVIEWS_PER_MINUTE: u32 = 60;
 const WATCH_POLL: Duration = Duration::from_secs(5);
 
 /// What `viewer` may see of an asset: everything of their own; of others'
-/// only finished assets, in their public form.
+/// only finished assets, in their public form. Location history to import
+/// is nobody else's business at all, not even that it exists.
 fn visible_to(row: &AssetRow, viewer: Uuid) -> Option<Asset> {
     if row.owner_id == viewer {
         Some(row.to_proto())
+    } else if row.asset_purpose() == AssetPurpose::ASSET_PURPOSE_LOCATION_IMPORT {
+        None
     } else if row.is_ready() {
         Some(row.to_public_proto())
     } else {

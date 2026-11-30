@@ -255,6 +255,7 @@ export default {
     emptyTitle: "まだだれも来ていないみたい",
     emptyBody: "配信をシェアして、ともだちを呼んでみよう！",
     endedTitle: "配信は終了しました",
+    notYetTitle: "配信がはじまると、ここに見ている人が出るよ！",
   },
   moderation: {
     title: "チャットの管理",
@@ -360,6 +361,8 @@ export default {
     option: "選択肢 {{number}}",
     addOption: "選択肢をふやす",
     removeOption: "選択肢 {{number}} を消す",
+    tooLong: "{{max}}文字までだよ",
+    duplicate: "ほかの選択肢と同じだよ",
     duration: "受付時間",
     seconds: "{{count}}秒",
     minutes: "{{count}}分",
@@ -619,6 +622,7 @@ export default {
     net: "受け取り {{coins}}",
     viewers: "視聴者の推移",
     viewersChart: "視聴者数",
+    peakMark: "最大 {{formatted}}",
   },
   overlays: {
     title: "OBSオーバーレイ",

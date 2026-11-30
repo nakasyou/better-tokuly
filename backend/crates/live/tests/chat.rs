@@ -762,6 +762,68 @@ async fn a_chat_line_is_one_publish_that_leaves_out_the_people_in_a_block_relati
     assert!(lines[0].1.is_empty());
 }
 
+#[tokio::test]
+async fn a_raid_keeps_its_notices_from_the_people_in_a_block_with_whom_they_name() {
+    let ctx = start().await;
+    let alice = ctx.app.user("alice").await;
+    let bob = ctx.app.user("bob").await;
+    let carol = ctx.app.user("carol").await;
+    let dave = ctx.app.user("dave").await;
+    let fan = ctx.app.user("fan").await;
+    let source = ctx.on_air(&alice, &ctx.channel(&alice, "レイド元").await, "おわりの配信").await;
+    let target = ctx.on_air(&bob, &ctx.channel(&bob, "レイド先").await, "これからの配信").await;
+    // Carol (watching Alice) is in a block with Bob, whom the raid notice names;
+    // Dave (watching Bob) is in a block with Alice, whom the chat notice names.
+    ctx.block(&carol, &bob).await;
+    ctx.block(&alice, &dave).await;
+    let mut bus = ctx.app.core.bus.subscribe("rt.>").await.unwrap();
+
+    let raid = RaidStreamRequest {
+        stream_id: card(&source).id.clone(),
+        target_stream_id: card(&target).id.clone(),
+        ..Default::default()
+    };
+    let _: RaidStreamResponse = ctx.call(STREAMS, "RaidStream", Some(&alice), &raid).await.unwrap();
+
+    // Other tests share the bus: only the two streams' topics, and only the raid and its notice.
+    let (source_topic, target_topic) = (
+        tokuly_core::realtime::topic_subject(&source.realtime_topic),
+        tokuly_core::realtime::topic_subject(&target.realtime_topic),
+    );
+    let mut raid_left_out = None;
+    let mut notice_left_out = None;
+    {
+        use futures::StreamExt as _;
+        while let Ok(Some(message)) = tokio::time::timeout(QUIET, bus.next()).await {
+            let frame =
+                <tokuly_proto::realtime::ServerFrame as buffa::Message>::decode_from_slice(&message.payload).ok();
+            let except = tokuly_core::realtime::except_of(message.headers.as_ref());
+            match frame.and_then(|frame| frame.event::<LiveEvent>()).and_then(|event| event.event) {
+                Some(Push::Raid(_)) if message.subject.ends_with(&source_topic) => raid_left_out = Some(except),
+                Some(Push::ChatMessage(line))
+                    if message.subject.ends_with(&target_topic)
+                        && line.kind == ChatMessageKind::CHAT_MESSAGE_KIND_NOTICE =>
+                {
+                    notice_left_out = Some(except)
+                }
+                _ => {}
+            }
+        }
+    }
+    // Neither told where the audience goes, nor taken along.
+    assert!(raid_left_out.expect("the raid was pushed").contains(&carol.id));
+    let notice_left_out = notice_left_out.expect("the target's chat notice was pushed");
+    assert!(notice_left_out.contains(&dave.id) && !notice_left_out.contains(&fan.id));
+
+    // Nor does the notice come back with the chat: Dave reads it without, the others with it.
+    let notices = |messages: Vec<ChatMessage>| {
+        messages.into_iter().filter(|m| m.kind == ChatMessageKind::CHAT_MESSAGE_KIND_NOTICE).count()
+    };
+    assert_eq!(notices(ctx.chat(Some(&dave), &target).await), 0);
+    assert_eq!(notices(ctx.chat(Some(&fan), &target).await), 1);
+    assert_eq!(notices(ctx.chat(None, &target).await), 1);
+}
+
 /// `count` fresh accounts, made straight in the database (a crowd of throw-away accounts).
 async fn crowd(ctx: &Ctx, count: usize) -> Vec<Uuid> {
     sqlx::query_scalar(

@@ -384,6 +384,10 @@ export default {
   MINI_APP_NAME_INVALID: "ミニアプリの名前は1〜30文字で入力してね",
   MINI_APP_NOT_FOUND: "このミニアプリは見つからないか、いまは使えません",
   MINI_APP_SCOPE_NOT_GRANTED: "このミニアプリには、まだそれを許可していないよ",
+  MINI_APP_SCOPE_NEEDS_SECRET:
+    "「サーバーでの確認」はクライアントシークレットのあるアプリだけが使えます",
+  CODE_CHALLENGE_INVALID: "ミニアプリのログイン要求の形がちがいます",
+  SCOPE_NOT_ALLOWED: "この権限はアプリの許可画面ではえらべません",
   MINI_APP_SCOPE_UNKNOWN: "えらべない権限が含まれています",
   MINI_APP_UNCHANGED: "審査に出しなおす前に、内容を変えてね",
   OWN_APP: "自分のアプリは審査できません",
@@ -470,8 +474,14 @@ export default {
   USER_BLOCKED: "ブロック中の人はフォローできないよ",
   // footprints
   FOOTPRINTS_PRIVATE: "このあしあとは公開されていません",
+  IMPORT_FINISHED: "このインポートはもう終わっているよ。取り消すなら「元に戻す」をえらんでね",
+  IMPORT_RUNNING: "いまインポート中だよ。終わるまで待ってね",
+  IMPORT_TOO_LARGE: "いちどに読み込めるデータの量をこえています。期間をわけて書き出してみてね",
   INVALID_BOUNDS: "マップの範囲が正しくありません",
   REGION_NOT_FOUND: "このエリアは見つかりませんでした",
+  SUGGESTION_NOT_FOUND: "この候補はもう見つからないよ",
+  UNSUPPORTED_IMPORT_FORMAT:
+    "位置情報の履歴が見つからなかったよ。Google のタイムラインか GPX のファイルをえらんでね",
   // history
   HISTORY_UNAVAILABLE:
     "いまは履歴を操作できないみたい。何も消えていないので、少し待ってからためしてね",

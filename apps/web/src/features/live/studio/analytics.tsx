@@ -14,7 +14,7 @@ import { Section, Stat } from "./shared";
 
 /** Viewers over time as an area chart. The numbers at its ends and its peak are written out next to it. */
 export function ViewerChart({ samples, label }: { samples: live.ViewerSample[]; label: string }) {
-  const { i18n } = useTranslation("live");
+  const { t, i18n } = useTranslation("live");
   const values = samples.map((sample) => Number(sample.viewers));
   const peak = Math.max(1, ...values);
   const width = 600;
@@ -36,7 +36,9 @@ export function ViewerChart({ samples, label }: { samples: live.ViewerSample[]; 
     <figure data-testid="viewer-chart">
       <figcaption className="mb-1 flex justify-between text-xs font-bold text-ink-faint">
         <span>{label}</span>
-        <span className="tabular-nums">max {peak.toLocaleString(i18n.language)}</span>
+        <span className="tabular-nums">
+          {t("analytics.peakMark", { formatted: peak.toLocaleString(i18n.language) })}
+        </span>
       </figcaption>
       <svg
         viewBox={`0 0 ${width} ${height}`}

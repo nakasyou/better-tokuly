@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{Postgres, Transaction};
-use tokuly_core::{events, prelude::*};
+use tokuly_core::{db, events, prelude::*};
 use tokuly_identity::{settings, users};
 use tokuly_proto::{
     common::PageInfo,
@@ -118,11 +118,6 @@ pub(crate) async fn end_friendship(tx: &mut Transaction<'_, Postgres>, a: Uuid, 
         }
     }
     Ok(!sides.is_empty())
-}
-
-/// A `LIKE` pattern matching `query` anywhere, with its wildcards escaped.
-fn contains_pattern(query: &str) -> String {
-    format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
 }
 
 impl Social {
@@ -254,7 +249,7 @@ impl Social {
         let own = viewer == owner;
         let query = query.trim().trim_start_matches('@');
         ensure!(query.chars().count() <= MAX_QUERY_CHARS, invalid, "QUERY_TOO_LONG", "search query is too long");
-        let pattern = contains_pattern(query);
+        let pattern = db::like_contains(query);
         // In someone else's list the viewer does not meet people hidden from
         // them by a block. (Nobody in their own list can be: blocking unfriends.)
         let hidden = if own { Vec::new() } else { graph::blocked_ids_either(&self.core, viewer).await? };
@@ -444,10 +439,5 @@ mod tests {
         assert_eq!(normalize_nickname("   ").unwrap(), "");
         assert!(normalize_nickname(&"あ".repeat(40)).is_ok());
         assert_eq!(normalize_nickname(&"あ".repeat(41)).unwrap_err().reason, "NICKNAME_TOO_LONG");
-    }
-
-    #[test]
-    fn like_wildcards_in_queries_are_literal() {
-        assert_eq!(contains_pattern("50%_off\\"), "%50\\%\\_off\\\\%");
     }
 }

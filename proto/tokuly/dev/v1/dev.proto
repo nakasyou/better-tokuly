@@ -1125,7 +1125,9 @@ service MiniAppService {
   // goes back to `DRAFT` (a review under way is abandoned); an approved copy
   // keeps running until the draft is approved. Reasons: `APP_NOT_FOUND`,
   // `APP_DISABLED`, `MINI_APP_NAME_INVALID`, `LAUNCH_URL_INVALID`,
-  // `MINI_APP_SCOPE_UNKNOWN`, `ICONS_UNAVAILABLE`, plus the media reasons
+  // `MINI_APP_SCOPE_UNKNOWN`, `ICONS_UNAVAILABLE`,
+  // `MINI_APP_SCOPE_NEEDS_SECRET` (`account` asks for an application with a
+  // client secret: its server redeems the sign-in), plus the media reasons
   // for a bad icon.
   rpc SetMiniAppManifest(SetMiniAppManifestRequest) returns (SetMiniAppManifestResponse);
   // Sends the draft to review. Submitting one that is already in review
@@ -1163,6 +1165,17 @@ service MiniAppService {
   // Which of the caller's friends cannot be handed to a mini app (shown
   // disabled in the picker). At most 200 IDs. Reason: `TOO_MANY_PEOPLE`.
   rpc CheckMiniAppFriends(CheckMiniAppFriendsRequest) returns (CheckMiniAppFriendsResponse);
+  // A one-time authorization code that signs the caller in to the mini
+  // app's server (the bridge's `requestSignIn`, `docs/miniapps.md`): the
+  // server redeems it at the token endpoint with the PKCE verifier of
+  // `code_challenge` and its client secret, for scope `miniapp:account`,
+  // and introspects the token (RFC 7662) to learn `sub`, the caller's ID
+  // for this mini app. Valid for the authorization code lifetime, once.
+  // Reasons: `MINI_APP_NOT_FOUND`, `MINI_APP_SCOPE_NOT_GRANTED` (`account`),
+  // `CODE_CHALLENGE_INVALID` (not an S256 challenge),
+  // `MINI_APP_SCOPE_NEEDS_SECRET` (the application has no client secret any
+  // more), `RATE_LIMITED`.
+  rpc StartMiniAppSignIn(StartMiniAppSignInRequest) returns (StartMiniAppSignInResponse);
 }
 
 // Reviewing mini apps. Moderators only (`FORBIDDEN`); session only.
@@ -1288,6 +1301,16 @@ message GetMiniAppResponse {
   MiniApp mini_app = 1;
   // The scopes of `mini_app` the caller granted.
   repeated string granted_scopes = 2;
+}
+
+message StartMiniAppSignInRequest {
+  string app_id = 1;
+  // `BASE64URL(SHA256(code_verifier))`, unpadded (RFC 7636 `S256`).
+  string code_challenge = 2;
+}
+
+message StartMiniAppSignInResponse {
+  string code = 1;
 }
 
 message ListMiniAppsRequest {

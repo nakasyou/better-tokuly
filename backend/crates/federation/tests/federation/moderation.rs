@@ -345,6 +345,11 @@ async fn a_suspended_server_cannot_come_back_under_another_name_of_its() {
     assert_eq!(follows, 0, "the subdomain's follows went with the server");
     let listed = ctx.admin("ListInstances", Some(&moderator), json!({ "query": "evil" })).await.unwrap();
     assert_eq!(listed["instances"][0]["host"], "evil.example");
+    // What is typed is taken literally: `_` and `%` are not wildcards, nor dropped.
+    for query in ["evi_l", "%", "e%"] {
+        let listed = ctx.admin("ListInstances", Some(&moderator), json!({ "query": query })).await.unwrap();
+        assert_eq!(listed["instances"].as_array().map_or(0, Vec::len), 0, "{query}");
+    }
 }
 
 #[tokio::test]

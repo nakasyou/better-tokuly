@@ -235,7 +235,6 @@ jobs:
     env:
       TOKULY_IMAGES: local/tokuly
       TOKULY_VERSION: ci
-      TOKULY_PULL_POLICY: never
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -392,7 +391,6 @@ jobs:
     env:
       TOKULY_IMAGES: local/tokuly
       TOKULY_VERSION: ci
-      TOKULY_PULL_POLICY: never
       # The app on the emulator and Maestro's scripts (which arrange accounts, on the runner
       # itself) both reach the edge as http://localhost:8080: `adb reverse` forwards the
       # emulator's own ports to the runner (8080, not 80: the device does not let adb bind a

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BridgeError, connect, type Environment } from "./index.ts";
+import { BridgeError, connect, type Environment, s256Challenge } from "./index.ts";
 import { answer, type Request, readRequest, refuse } from "./protocol.ts";
 
 /** A host that answers every request with `reply`. */
@@ -41,6 +41,22 @@ describe("connect", () => {
       "getProfile",
       "pickFriends",
     ]);
+  });
+
+  it("asks for a sign-in code with the server's challenge, and hands the code back", async () => {
+    const environment = host((request) => {
+      if (request.call.method === "hello") return answer(request.id, launch);
+      return answer(request.id, { code: "one-time" });
+    });
+    const tokuly = await connect({ hostOrigins: [] }, environment);
+    const challenge = await s256Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+    // RFC 7636 appendix B.
+    expect(challenge).toBe("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    expect(await tokuly.requestSignIn(challenge)).toBe("one-time");
+    expect(environment.sent[1]?.call).toEqual({
+      method: "requestSignIn",
+      codeChallenge: challenge,
+    });
   });
 
   it("ignores answers it did not ask for", async () => {

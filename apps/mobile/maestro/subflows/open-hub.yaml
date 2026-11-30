@@ -3,9 +3,7 @@ name: Open an entry of the hub under the own profile
 ---
 # ENTRY is the entry's id (`me-<id>`, src/seams/hub.ts). The hub is below the
 # profile and grows with the app.
-- runFlow:
-    file: open-tab.yaml
-    env: { TAB: tab-me }
+- tapOn: { id: "tab-me" }
 - runFlow:
     file: tap-in-view.yaml
     env: { ID: "me-${ENTRY}" }

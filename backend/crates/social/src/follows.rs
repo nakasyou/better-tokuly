@@ -28,7 +28,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use sqlx::{PgExecutor, Postgres, Transaction};
 use tokuly_core::{
-    events,
+    db, events,
     outbound::{self, NotificationRequest},
     prelude::*,
 };
@@ -209,11 +209,6 @@ pub(crate) async fn end_follows_between(
     }
     let circles = circles::drop_memberships_between(tx, a, b).await?;
     Ok(FollowsEnded { follows, withdrawn, circles })
-}
-
-/// A `LIKE` pattern matching `query` anywhere, with its wildcards escaped.
-fn contains_pattern(query: &str) -> String {
-    format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
 }
 
 /// Whether `user_id`'s account is locked, read on `executor`.
@@ -792,7 +787,7 @@ impl Social {
              ORDER BY f.created_at DESC, {user} DESC
              LIMIT $8"
         );
-        let pattern = contains_pattern(query);
+        let pattern = db::like_contains(query);
         let mut rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(owner)
             .bind(viewer)

@@ -190,6 +190,9 @@ CREATE TABLE live_chat_messages (
     highlighted_until timestamptz,
     -- tokuly.live.v1.ChatNotice as proto JSON, for notices.
     notice            jsonb,
+    -- The person a notice of the server is about (a raid: the raiding
+    -- streamer). People in a block with them neither get it live nor read it.
+    about_user_id     uuid REFERENCES users (id) ON DELETE SET NULL,
     -- Position on the stream's media timeline.
     offset_ms         bigint      NOT NULL DEFAULT 0,
     created_at        timestamptz NOT NULL DEFAULT now(),

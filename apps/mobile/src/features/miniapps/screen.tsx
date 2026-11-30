@@ -8,6 +8,7 @@ import {
   opening,
   personOf,
   QUIET_AFTER_NO_MS,
+  requestSignIn,
 } from "@tokuly/core/miniapps";
 import {
   answer,
@@ -219,6 +220,20 @@ function Host({
    * The people handed to the mini app, as the server gives them out: the
    * mini app's own ID for each, never Tokuly's ID or handle.
    */
+  /** A one-time code for the mini app's server, answered only while the approved origin shows (`replyScript`). */
+  const signIn = async (id: string, codeChallenge: string) => {
+    const result = await requestSignIn(
+      (request) => miniAppClient().startMiniAppSignIn(request),
+      miniApp.appId,
+      codeChallenge,
+    );
+    send(
+      "code" in result
+        ? answer(id, { code: result.code })
+        : refuse(id, result.error, result.message),
+    );
+  };
+
   const handOver = async (id: string, userIds: string[], single: boolean) => {
     const client = miniAppClient();
     try {
@@ -244,6 +259,8 @@ function Host({
         return wait({ id, kind: "friends", max: call.max });
       case "shareCard":
         return wait({ id, kind: "share", card: call.card, clientId: randomUUID() });
+      case "requestSignIn":
+        return void signIn(id, call.codeChallenge);
       case "close":
         send(answer(id, { closed: true }));
         router.back();

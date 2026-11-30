@@ -1,7 +1,7 @@
 //! Everything this domain decides by looking at text: comment bodies,
 //! `@mentions`, the owner's word and link filters, emoji reactions,
 //! collection names and excerpts for notifications. Pure functions.
-use tokuly_core::{links, prelude::*};
+use tokuly_core::{db, links, prelude::*};
 use unicode_normalization::UnicodeNormalization as _;
 
 /// Longest comment, in characters.
@@ -198,16 +198,7 @@ pub fn contains_pattern(query: &str) -> Option<String> {
     if query.is_empty() {
         return None;
     }
-    let mut pattern = String::with_capacity(query.len() + 2);
-    pattern.push('%');
-    for c in query.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            pattern.push('\\');
-        }
-        pattern.push(c);
-    }
-    pattern.push('%');
-    Some(pattern)
+    Some(db::like_contains(&query))
 }
 
 /// A stable 64-bit fingerprint (FNV-1a) of what makes two comments "the

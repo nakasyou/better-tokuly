@@ -11,6 +11,7 @@ export {
   LiveChats,
   liveQueries,
   patchStream,
+  raidTargetGone,
   refreshStream,
   storePoll,
   storeStream,
@@ -22,6 +23,7 @@ export {
   authorName,
   CHAT_LIMIT,
   CHAT_MAX_LENGTH,
+  CHAT_ROLE_KEYS,
   type ChatLineRights,
   chatBlockReason,
   chatLineRights,
@@ -57,3 +59,11 @@ export {
   overlayKindKey,
   overlaySettings,
 } from "./overlays";
+export {
+  checkPoll,
+  cleanPollText,
+  POLL_RULES,
+  type PollCheck,
+  type PollProblem,
+  pollTextLength,
+} from "./poll-rules";

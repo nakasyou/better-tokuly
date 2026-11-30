@@ -10,22 +10,9 @@ import { Button } from "#/components/button";
 import { Dialog } from "#/components/dialog";
 import { streamClient } from "#/lib/api";
 import { errorMessage } from "#/lib/errors";
+import { AUDIENCES, CONTROL, localInput } from "./fields";
 
 const { Visibility } = common;
-
-/** The audiences the studio offers; the rest (circles, close friends) stay on the web's form. */
-const AUDIENCES = [
-  { value: Visibility.PUBLIC, key: "public" },
-  { value: Visibility.UNLISTED, key: "unlisted" },
-  { value: Visibility.FRIENDS, key: "friends" },
-  { value: Visibility.PRIVATE, key: "private" },
-] as const;
-
-/** `datetime-local`'s value for a moment, on this computer's clock. */
-function localInput(ms: number): string {
-  const at = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
-  return at.toISOString().slice(0, 16);
-}
 
 /**
  * Makes a stream on the channel: right away (it goes on air when the encoder
@@ -93,7 +80,7 @@ export function CreateStreamDialog({
         <label className="flex flex-col gap-1.5 text-sm font-bold">
           {t("create.titleLabel")}
           <input
-            className="h-11 rounded-control border-2 border-line bg-surface px-3 font-medium focus:border-brand"
+            className={CONTROL}
             value={title}
             maxLength={100}
             placeholder={t("live:form.titlePlaceholder")}
@@ -103,7 +90,7 @@ export function CreateStreamDialog({
         <label className="flex flex-col gap-1.5 text-sm font-bold">
           {t("live:form.visibility")}
           <select
-            className="h-11 rounded-control border-2 border-line bg-surface px-3 font-medium"
+            className={CONTROL}
             value={visibility}
             onChange={(event) => setVisibility(Number(event.target.value) as common.Visibility)}
           >
@@ -128,7 +115,7 @@ export function CreateStreamDialog({
             {t("create.when")}
             <input
               type="datetime-local"
-              className="h-11 rounded-control border-2 border-line bg-surface px-3 font-medium"
+              className={CONTROL}
               value={when}
               onChange={(event) => setWhen(event.target.value)}
             />

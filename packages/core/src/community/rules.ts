@@ -1,4 +1,6 @@
+import { community } from "@tokuly/api";
 import * as v from "valibot";
+import { protoMaxItems } from "../proto-rules";
 
 /**
  * The rules of a community's profile as the creation and settings forms
@@ -14,7 +16,8 @@ export const COMMUNITY_NAME_MAX = 50;
 export const COMMUNITY_DESCRIPTION_MAX = 1000;
 export const COMMUNITY_TAGS_MAX = 10;
 export const TAG_MAX = 30;
-export const RULES_MAX = 20;
+/** Rules a community may have (`CreateCommunityRequest.rules`, the same on an update). */
+export const RULES_MAX = protoMaxItems(community.CreateCommunityRequestSchema, "rules");
 export const RULE_TITLE_MAX = 80;
 export const RULE_BODY_MAX = 500;
 export const QUESTIONS_MAX = 5;

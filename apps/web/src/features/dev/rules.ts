@@ -1,3 +1,5 @@
+import * as dev from "@tokuly/api/gen/tokuly/dev/v1/dev_pb.js";
+import { protoItemsRule } from "@tokuly/core/proto-rules";
 import * as v from "valibot";
 
 /**
@@ -63,7 +65,6 @@ export const TOKEN_NAME_MAX = 60;
 
 export const APP_NAME_MAX = 60;
 export const APP_DESCRIPTION_MAX = 500;
-export const REDIRECT_URIS_MAX = 10;
 
 /** Text of at most `max` characters, line breaks the only control characters (`clean_text`). */
 const cleanText = (max: number, reason: string) =>
@@ -129,13 +130,19 @@ function redirectUriOk(uri: string, confidential: boolean): boolean {
   return !confidential && url.protocol.includes(".") && !url.href.startsWith(`${url.protocol}//`);
 }
 
+const redirectUriCount = protoItemsRule(dev.CreateAppRequestSchema, "redirectUris");
+
 /** The redirect URIs field (one to a line) of a confidential or a public client. */
 export function redirectUrisRule(confidential: boolean) {
   return v.pipe(
     v.string(),
     v.transform(linesOf),
-    v.minLength(1, "REDIRECT_URI_REQUIRED"),
-    v.maxLength(REDIRECT_URIS_MAX, "TOO_MANY_REDIRECT_URIS"),
+    // How many: `CreateAppRequest.redirect_uris`'s rules (1–10, REDIRECT_URI_REQUIRED, TOO_MANY_REDIRECT_URIS).
+    v.rawCheck(({ dataset, addIssue }) => {
+      if (!dataset.typed) return;
+      const refused = v.safeParse(redirectUriCount, dataset.value).issues?.[0];
+      if (refused) addIssue({ message: refused.message });
+    }),
     v.check(
       (uris) => uris.every((uri) => redirectUriOk(uri, confidential)),
       "REDIRECT_URI_INVALID",

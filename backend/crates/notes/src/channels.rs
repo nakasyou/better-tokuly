@@ -26,6 +26,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Transaction};
 use tokuly_core::{
+    db,
     outbound::{self, Localized, NotificationRequest, SearchDoc},
     prelude::*,
 };
@@ -263,16 +264,7 @@ pub(crate) fn like_pattern(query: &str) -> Option<String> {
     if query.is_empty() {
         return None;
     }
-    let mut pattern = String::with_capacity(query.len() + 2);
-    pattern.push('%');
-    for c in query.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            pattern.push('\\');
-        }
-        pattern.push(c);
-    }
-    pattern.push('%');
-    Some(pattern)
+    Some(db::like_contains(&query))
 }
 
 /// What someone is to a channel.

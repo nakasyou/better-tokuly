@@ -164,6 +164,8 @@ export default {
     hello: "👋 手を振りました",
     povRequest: "📸 POVリクエスト",
     povReply: "📸 POVが届きました",
+    miniApp: "✨ ミニアプリ: {{name}}",
+    miniAppLoading: "✨ ミニアプリ",
   },
   system: {
     groupCreated: "{{actor}}がグループ「{{name}}」をつくりました",

@@ -337,6 +337,7 @@ const TABLE: &[(&str, &[(&str, Rule, Caller)])] = &[
         ("DeleteMiniApp", Session, SignedIn),
         ("GetMiniApp", Session, SignedIn),
         ("ListMiniApps", Session, SignedIn),
+        ("StartMiniAppSignIn", Session, SignedIn),
         ("GrantMiniApp", Session, SignedIn),
         ("RevokeMiniAppGrant", Session, SignedIn),
         ("GetMiniAppPeople", Session, SignedIn),
@@ -540,6 +541,7 @@ const TABLE: &[(&str, &[(&str, Rule, Caller)])] = &[
         ("GetPlace", Read, SignedIn),
         ("SearchPlaces", Read, SignedIn),
         ("ListPlaceSuggestions", Read, SignedIn),
+        ("DismissPlaceSuggestion", Write, SignedIn),
         ("SavePlace", Write, SignedIn),
         ("UnsavePlace", Write, SignedIn),
         ("ListSavedPlaces", Read, SignedIn),
@@ -561,6 +563,16 @@ const TABLE: &[(&str, &[(&str, Rule, Caller)])] = &[
         ("GetStats", Read, SignedIn),
         ("GetLeaderboard", Read, SignedIn),
         ("GetRecap", Read, SignedIn),
+    ]),
+    // Location history from before Tokuly is more sensitive than live
+    // footprints: only the apps themselves bring it in, never a token.
+    ("tokuly.geo.v1.ImportService", &[
+        ("StartImport", Session, SignedIn),
+        ("GetImport", Session, SignedIn),
+        ("ListImports", Session, SignedIn),
+        ("SetImportShared", Session, SignedIn),
+        ("CancelImport", Session, SignedIn),
+        ("UndoImport", Session, SignedIn),
     ]),
     ("tokuly.geo.v1.TripService", &[
         ("StartTrip", Write, SignedIn),

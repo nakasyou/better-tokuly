@@ -298,6 +298,30 @@ async fn remove_where(
     Ok(Removed { records, access_tokens, existed: false })
 }
 
+/// Under the pair's lock, the consent-scope barrier for a client and a
+/// person, then their tokens, codes and approved device grants: what a
+/// withdrawal removes (with or without a consent record).
+async fn remove_pair(
+    tx: &mut PgConnection,
+    client_id: &str,
+    subject: &str,
+    window: RevocationWindow,
+) -> Result<Removed, StorageError> {
+    lock_exclusive(tx, &scope_key("consent", client_id, subject)).await?;
+    record_barrier(tx, "consent", client_id, "", subject, window).await?;
+    let mut removed = Removed::default();
+    for (table, column) in [
+        (ACCESS_TOKENS.0, "subject"),
+        (REFRESH_TOKENS.0, "subject"),
+        (CODES.0, "subject"),
+        (DEVICE_GRANTS.0, "approved_subject"),
+    ] {
+        let condition = format!("client_id = $1 AND {column} = $2");
+        removed.add(remove_where(tx, table, &condition, client_id, Some(subject)).await?);
+    }
+    Ok(removed)
+}
+
 fn key_column(table: &str) -> &'static str {
     if table == ACCESS_TOKENS.0 || table == REFRESH_TOKENS.0 { "token_hash" } else { "code_hash" }
 }
@@ -363,23 +387,13 @@ impl OAuthStore {
         // Refused before anything goes: the barrier names the pair.
         reject_empty("client_id", &client_id)?;
         reject_empty("subject", &subject)?;
-        lock_exclusive(&mut tx, &scope_key("consent", &client_id, &subject)).await?;
-        record_barrier(&mut tx, "consent", &client_id, "", &subject, window).await?;
         sqlx::query("DELETE FROM dev_oauth_consents WHERE consent_id = $1")
             .bind(consent_id)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
-        let mut removed = Removed { existed: true, ..Removed::default() };
-        for (table, column) in [
-            (ACCESS_TOKENS.0, "subject"),
-            (REFRESH_TOKENS.0, "subject"),
-            (CODES.0, "subject"),
-            (DEVICE_GRANTS.0, "approved_subject"),
-        ] {
-            let condition = format!("client_id = $1 AND {column} = $2");
-            removed.add(remove_where(&mut tx, table, &condition, &client_id, Some(&subject)).await?);
-        }
+        let mut removed = remove_pair(&mut tx, &client_id, &subject, window).await?;
+        removed.existed = true;
         tx.commit().await.map_err(db)?;
         Ok(removed)
     }
@@ -456,6 +470,26 @@ impl OAuthStore {
         Ok(removed)
     }
 
+    /// What [`Self::withdraw`] does for a consent, for a client and person
+    /// with none to name: a mini app's sign-ins, when the person withdraws
+    /// the mini app. Under the pair's lock it records the consent-scope
+    /// barrier, so a code or a refresh issued before `window.recorded_at`
+    /// mints nothing more (a redemption in flight included), and removes the
+    /// pair's tokens, codes and approved device grants.
+    pub async fn revoke_client_subject(
+        &self,
+        client_id: &str,
+        subject: &str,
+        window: RevocationWindow,
+    ) -> Result<Removed, StorageError> {
+        reject_empty("client_id", client_id)?;
+        reject_empty("subject", subject)?;
+        let mut tx = self.begin().await?;
+        let removed = remove_pair(&mut tx, client_id, subject, window).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(removed)
+    }
+
     /// Revokes every refresh family with a token granted at or before
     /// `granted_before` (`tokuly sessions revoke-all`), a few hundred
     /// families at a time.
@@ -506,20 +540,30 @@ impl OAuthStore {
 
     /// The grant behind a refresh token, without touching it: what the HTTP
     /// edge checks before the library redeems it.
-    pub async fn refresh_subject(&self, refresh_token: &str) -> Result<Option<(String, Option<String>)>, StorageError> {
-        Ok(self
-            .get::<RefreshTokenRecord>(REFRESH_TOKENS, "token_hash", refresh_token)
-            .await?
-            .map(|record| (record.client_id.as_str().to_owned(), record.subject)))
+    pub async fn refresh_subject(&self, refresh_token: &str) -> Result<Option<Holder>, StorageError> {
+        Ok(self.get::<RefreshTokenRecord>(REFRESH_TOKENS, "token_hash", refresh_token).await?.map(|record| Holder {
+            client_id: record.client_id.as_str().to_owned(),
+            subject: record.subject,
+            scope: record.scope,
+        }))
     }
 
     /// The person and client behind an authorization code, without touching it.
-    pub async fn code_subject(&self, code: &str) -> Result<Option<(String, String)>, StorageError> {
-        Ok(self
-            .get::<AuthorizationCodeRecord>(CODES, "code_hash", code)
-            .await?
-            .map(|record| (record.client_id.as_str().to_owned(), record.subject)))
+    pub async fn code_subject(&self, code: &str) -> Result<Option<Holder>, StorageError> {
+        Ok(self.get::<AuthorizationCodeRecord>(CODES, "code_hash", code).await?.map(|record| Holder {
+            client_id: record.client_id.as_str().to_owned(),
+            subject: Some(record.subject),
+            scope: record.scope,
+        }))
     }
+}
+
+/// Who holds a code or a refresh token, and for what: what the token
+/// endpoint checks before the library spends it.
+pub struct Holder {
+    pub client_id: String,
+    pub subject: Option<String>,
+    pub scope: oauth_as::scope::ScopeSet,
 }
 
 // ───────────────────────────── revocation barriers ─────────────────────────────

@@ -259,6 +259,11 @@ impl Dev {
         let record =
             self.oauth_store().get_token(access_token).await.map_err(|e| AppError::internal(anyhow::anyhow!(e)))?;
         let Some(record) = record else { return Ok(Judged::current(Verdict::Invalid)) };
+        // A mini app's sign-in says who the person is to that mini app and opens no API,
+        // not even what any token may call: it is not an API token at all.
+        if record.scope.contains(crate::sign_ins::SIGN_IN_SCOPE) {
+            return Ok(Judged::current(Verdict::Invalid));
+        }
         let ids = (Uuid::parse_str(record.client_id.as_str()), record.subject.as_deref().map(Uuid::parse_str));
         let (Ok(app_id), Some(Ok(user_id))) = ids else { return Ok(Judged::current(Verdict::Invalid)) };
         let row: Option<AccessLookup> = sqlx::query_as(

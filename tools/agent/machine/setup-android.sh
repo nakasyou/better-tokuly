@@ -28,3 +28,22 @@ sed -i '/^hw\.\(lcd\.width\|lcd\.height\|lcd\.density\|ramSize\)=/d' "$c"
 printf 'hw.lcd.width=320\nhw.lcd.height=640\nhw.lcd.density=160\nhw.ramSize=1536M\n' >>"$c"
 [ -x "$HOME/.maestro/bin/maestro" ] || curl -fsSL https://get.maestro.mobile.dev | bash
 echo "ready: $(dirname "$0")/../android.sh start"
+
+# Local Android builds share 16 cores with every agent's Rust build: one ABI (the emulator's) and
+# four Gradle workers. Unbounded, one release build ran 36 clang++ at once and the machine hung (11/30).
+mkdir -p "$HOME/.gradle"
+for kv in "reactNativeArchitectures=x86_64" "org.gradle.workers.max=4" "org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m"; do
+  grep -q "^${kv%%=*}=" "$HOME/.gradle/gradle.properties" 2>/dev/null || echo "$kv" >> "$HOME/.gradle/gradle.properties"
+done
+# Two Android builds at once (36 clang++ through ninja, whatever Gradle's worker cap) took the load
+# past 170 with swap full (11/30): every Gradle build takes a machine-wide lock first.
+mkdir -p "$HOME/.gradle/init.d"
+cp "$(dirname "$0")/one-android-build.gradle" "$HOME/.gradle/init.d/"
+# Gradle's worker cap does not reach native code: ninja starts cores + 2 compilers per build. The
+# SDK's ninja (one per CMake version Gradle installed) is wrapped to run at most 6 (rerun after a
+# new CMake version appears).
+for n in "$ANDROID_HOME"/cmake/*/bin/ninja; do
+  [ -f "$n" ] || continue
+  if file "$n" | grep -q ELF; then mv "$n" "$n.real"; fi
+  printf '#!/bin/sh\nexec "$0.real" -j "${NINJA_JOBS:-6}" "$@"\n' >"$n" && chmod +x "$n"
+done

@@ -1,0 +1,47 @@
+// One Android build at a time on this machine: each runs ~18 clang++ through ninja, and two
+// together pushed load past 170 with swap full (11/30). The second build waits here for the first.
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+
+abstract class OneAndroidBuild implements BuildService<BuildServiceParameters.None>, AutoCloseable {
+    private final FileChannel channel
+    private final FileLock lock
+
+    OneAndroidBuild() {
+        def path = Paths.get(System.getenv("TOKULY_DEV_HOME") ?: System.getProperty("user.home") + "/tokuly-dev", "run", "android-build.lock")
+        Files.createDirectories(path.parent)
+        channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        FileLock held
+        try {
+            held = channel.tryLock()
+            if (held == null) {
+                println "Another Android build is running on this machine; waiting for it to finish (one at a time)."
+                held = channel.lock()
+            }
+        } catch (OverlappingFileLockException ignored) {
+            // This JVM holds it already (a JVM holds a file lock once; asking again throws, it never waits).
+            held = null
+        }
+        lock = held
+    }
+
+    @Override
+    void close() {
+        lock?.release()
+        channel.close()
+    }
+}
+
+// Once per build tree, before its settings: included builds (React Native's and Expo's plugin
+// builds, buildSrc) run this script too, in the same JVM, where a second lock would throw.
+if (gradle.parent == null) {
+    gradle.beforeSettings { settings ->
+        settings.gradle.sharedServices.registerIfAbsent("oneAndroidBuild", OneAndroidBuild) {}.get()
+    }
+}

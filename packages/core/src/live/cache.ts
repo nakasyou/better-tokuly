@@ -33,6 +33,36 @@ export const liveQueries = {
     persister: journal,
   }),
 
+  /**
+   * Where a stream's audience could be raided to: streams on air, the
+   * caller's friends' first, never `streamId` itself.
+   */
+  raidTargets: (client: ClientSource<typeof live.LiveStreamService>, streamId: string) => ({
+    queryKey: liveKeys.raidTargets(streamId),
+    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<live.StreamSummary[]> => {
+      const [friends, everyone] = await Promise.all([
+        client().listFriendStreams({ page: { limit: 20 } }, { signal }),
+        client().listLiveStreams({ page: { limit: 30 } }, { signal }),
+      ]);
+      const seen = new Set<string>([streamId]);
+      return [...friends.streams, ...everyone.streams].filter((candidate) => {
+        if (candidate.status !== live.StreamStatus.LIVE || seen.has(candidate.id)) return false;
+        seen.add(candidate.id);
+        return true;
+      });
+    },
+  }),
+
+  /**
+   * A stream's polls, newest first (the open one among them). Read again
+   * whenever one is pushed or answered (`apply`, `storePoll`).
+   */
+  polls: (client: ClientSource<typeof live.LivePollService>, streamId: string) => ({
+    queryKey: liveKeys.polls(streamId),
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
+      (await client().listPolls({ streamId, page: { limit: 30 } }, { signal })).polls,
+  }),
+
   /** The gift ladder. It never changes while the app is open. */
   tiers: (client: ClientSource<typeof live.LiveGiftService>) => ({
     queryKey: liveKeys.tiers,
@@ -255,4 +285,14 @@ export function storePoll(queryClient: QueryClient, poll: live.Poll | undefined)
     activePoll: mergePoll(stream.activePoll, poll),
   }));
   void queryClient.invalidateQueries({ queryKey: liveKeys.polls(poll.streamId) });
+}
+
+/**
+ * Whether a refused raid means the picked stream can no longer be raided (it
+ * went off air, or out of reach, since the list was read): the picker then
+ * drops it and reads the list again.
+ */
+export function raidTargetGone(error: unknown): boolean {
+  const reason = errorReason(error);
+  return reason === "RAID_TARGET_NOT_LIVE" || reason === "RAID_TARGET_NOT_FOUND";
 }

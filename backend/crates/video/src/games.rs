@@ -2,7 +2,7 @@
 //! table that is seeded with well-known titles and grows with the titles
 //! creators actually use on public videos (and live streams, through
 //! [`record_use`]).
-use tokuly_core::prelude::*;
+use tokuly_core::{db, prelude::*};
 
 /// Counts one more public use of a game title, adding it to the suggestions
 /// if it is new. Titles are matched case-insensitively.
@@ -40,7 +40,6 @@ pub async fn suggest(core: &Core, query: &str, limit: i64) -> AppResult<Vec<Stri
             .fetch_all(&core.db)
             .await?);
     }
-    let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
     Ok(sqlx::query_scalar(
         "SELECT title::text FROM video_games
          WHERE title::text ILIKE $2 OR title::text % $1
@@ -48,8 +47,8 @@ pub async fn suggest(core: &Core, query: &str, limit: i64) -> AppResult<Vec<Stri
          LIMIT $4",
     )
     .bind(query)
-    .bind(format!("%{escaped}%"))
-    .bind(format!("{escaped}%"))
+    .bind(db::like_contains(query))
+    .bind(db::like_prefix(query))
     .bind(limit)
     .fetch_all(&core.db)
     .await?)

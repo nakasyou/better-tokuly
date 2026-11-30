@@ -12,14 +12,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # Minor versions pinned to the JavaScript side (`@tauri-apps/api`, `@tauri-apps/plugin-opener`).
-tauri = { version = "~2.12", features = [] }
+tauri = { version = "~2.13", features = [] }
 tauri-plugin-opener = "~2.7"
 # The OS keychain: Keychain on macOS, Credential Manager on Windows, the Secret Service on Linux.
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 # The mock runtime: the shell's commands and capabilities, without a window.
-tauri = { version = "~2.12", features = ["test"] }
+tauri = { version = "~2.13", features = ["test"] }
 serde_json = "1"
 
 [profile.release]

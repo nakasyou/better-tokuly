@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { live, toMillis } from "@tokuly/api";
 import { storeStream } from "@tokuly/core/live";
-import { ExternalLink, Play, Square, Wifi, WifiOff } from "lucide-react";
+import { ExternalLink, Pencil, Play, Square, Swords, Wifi, WifiOff } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -12,10 +12,14 @@ import { cn } from "#/lib/cn";
 import { WEB_URL } from "#/lib/config";
 import { openInBrowser } from "#/lib/desktop";
 import { errorMessage } from "#/lib/errors";
-import { ChatPanel } from "../chat/chat-panel";
+import { SidePanel } from "../audience/side-panel";
 import { useStudioRoom } from "../chat/room";
+import { PollsPanel } from "../polls/polls-panel";
+import { EditStreamDialog } from "./edit-dialog";
 import { IngestPanel } from "./ingest-panel";
 import { useStream } from "./queries";
+import { RaidDialog } from "./raid-dialog";
+import { ReportPanel } from "./report-panel";
 import { StatsBar } from "./stats-bar";
 import { StatusChip } from "./status-chip";
 
@@ -35,6 +39,7 @@ export function StreamView({ streamId }: { streamId: string }) {
 function Room({ stream }: { stream: live.Stream }) {
   const { t } = useTranslation("studio");
   useStudioRoom(stream);
+  const [editing, setEditing] = useState(false);
   const summary = stream.summary;
   if (!summary) return null;
   const ended = summary.status === StreamStatus.ENDED;
@@ -55,12 +60,16 @@ function Room({ stream }: { stream: live.Stream }) {
                 )}
               </div>
             </div>
+            <IconButton label={t("live:form.editTitle")} onClick={() => setEditing(true)}>
+              <Pencil />
+            </IconButton>
             <IconButton
               label={t("stream.openPage")}
               onClick={() => void openInBrowser(`${WEB_URL}/live/${summary.shortId}`)}
             >
               <ExternalLink />
             </IconButton>
+            <EditStreamDialog stream={stream} open={editing} onClose={() => setEditing(false)} />
           </header>
           <StatsBar stream={stream} />
           {!ended && <Controls stream={stream} />}
@@ -70,10 +79,13 @@ function Room({ stream }: { stream: live.Stream }) {
               <IngestPanel streamId={summary.id} />
             </section>
           )}
+          {/* A stream called off before it went on air has nothing to report. */}
+          {ended && summary.startedAt && <ReportPanel streamId={summary.id} />}
+          <PollsPanel stream={stream} />
         </div>
       </div>
       <aside className="w-[26rem] shrink-0 border-l-2 border-line bg-surface">
-        <ChatPanel stream={stream} />
+        <SidePanel stream={stream} />
       </aside>
     </div>
   );
@@ -102,6 +114,7 @@ function Controls({ stream }: { stream: live.Stream }) {
   const onAir = summary?.status === StreamStatus.LIVE;
   const connected = Boolean(stream.studio?.encoderConnected);
   const [ending, setEnding] = useState(false);
+  const [raiding, setRaiding] = useState(false);
   const start = useMutation({
     mutationFn: () => streamClient().startStream({ streamId }),
     onSuccess: ({ stream: started }) => {
@@ -147,6 +160,11 @@ function Controls({ stream }: { stream: live.Stream }) {
           {t("stream.goLive")}
         </Button>
       )}
+      {onAir && (
+        <Button variant="secondary" icon={<Swords />} onClick={() => setRaiding(true)}>
+          {t("live:raid.action")}
+        </Button>
+      )}
       <Button
         variant={onAir ? "danger" : "secondary"}
         icon={onAir ? <Square className="fill-current" /> : undefined}
@@ -163,6 +181,7 @@ function Controls({ stream }: { stream: live.Stream }) {
         loading={end.isPending}
         onConfirm={() => end.mutate()}
       />
+      <RaidDialog streamId={streamId} open={raiding} onClose={() => setRaiding(false)} />
     </div>
   );
 }

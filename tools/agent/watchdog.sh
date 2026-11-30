@@ -3,9 +3,19 @@
 #   watchdog.sh
 set -uo pipefail
 repo="fa0311/better-tokuly"
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" || exit 1
+# The script itself, through any symlink (~/tokuly-dev/bin) and from any directory: it is re-run below.
+self="$(readlink -f "${BASH_SOURCE[0]}")" || exit 1
+script_dir="$(dirname "$self")"
 repo_root="$(git -C "$script_dir" rev-parse --show-toplevel)" || exit 1
 cd "$repo_root" || exit 1
+# The hourly checks run from this checkout (~/tokuly-dev/bin links into it): a checkout left behind
+# main checked the machine against old rules (#1001 sat unused for a while). Clean main follows origin.
+if [ "$(git branch --show-current)" = main ] && [ -z "$(git status --porcelain)" ]; then
+  before=$(git rev-parse HEAD)
+  git pull -q --ff-only origin main 2>/dev/null || echo "FAIL this checkout cannot fast-forward to origin/main"
+  # Rerun as the version just pulled, once.
+  [ "$(git rev-parse HEAD)" != "$before" ] && [ -z "${WATCHDOG_PULLED:-}" ] && WATCHDOG_PULLED=1 exec "$self" "$@"
+fi
 state=${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/run/watchdog.since
 mkdir -p "$(dirname "$state")" || exit 1
 since=$(cat "$state" 2>/dev/null || true)
@@ -38,7 +48,17 @@ printf 'dev api %s\n' "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1
 bin=${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/target/main/debug/tokuly
 changed=$(git log -1 --format=%ct origin/main -- backend proto ':!*.md' 2>/dev/null || echo 0)
 if [ -x "$bin" ] && [ "$(stat -c %Y "$bin")" -lt "$changed" ]; then
-  echo "FAIL dev api binary is older than main's last backend change: tools/agent/machine/dev-api-from-ci.sh (or rebuild: CARGO_TARGET_DIR=…/target/main cargo build -p tokuly-server, then machine/dev.sh api)"
+  # Refreshed here rather than reported: CI's build of main replaces it (logs in the run dir).
+  nohup "$script_dir/machine/dev-api-from-ci.sh" >"${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/run/dev-api-refresh.log" 2>&1 &
+  echo "dev api older than main's backend: refreshing from CI in the background (run/dev-api-refresh.log)"
+fi
+
+# Overload: the machine hung at load 233 with swap full (11/30) before anyone looked.
+if [ "$(uname -s)" = Linux ]; then
+  load=$(cut -d' ' -f1 /proc/loadavg); cores=$(nproc)
+  swap=$(awk '/SwapTotal/ {t=$2} /SwapFree/ {f=$2} END { if (t > 0) printf "%d", (t - f) * 100 / t; else print 0 }' /proc/meminfo)
+  awk -v l="$load" -v c="$cores" 'BEGIN { exit !(l > 3 * c) }' && echo "FAIL load $load on $cores cores: find the build running too many jobs (ps -eo comm --sort=-pcpu)"
+  [ "$swap" -ge 90 ] && echo "FAIL swap ${swap}% used: the machine is about to hang; stop the biggest builds now"
 fi
 
 # Builds memguard killed in the last hour: agents fighting over memory, even if every thread is moving.
@@ -54,48 +74,53 @@ for t in "${TOKULY_DEV_HOME:-$HOME/tokuly-dev}"/target/*/; do
   [ "${gb:-0}" -ge 20 ] && echo "FAIL build directory $(basename "$t") is ${gb} GB: ask its agent to clean it (cargo clean -p, one directory per agent)"
 done
 
-# Capture the start of this check. Anything posted after this point will still
-# be returned by the next run if it arrives while the requests are in flight.
-checked_at=$(date -u +%FT%TZ) || { echo "FAIL could not read the current time; cursor unchanged" >&2; exit 1; }
-tmp=$(mktemp -d /tmp/tokuly-watchdog.XXXXXX) || { echo "FAIL could not create a temporary directory; cursor unchanged" >&2; exit 1; }
-state_tmp="$state.tmp.$$"
-trap 'rm -rf "$tmp"; rm -f "$state_tmp"' EXIT
-
-if ! gh pr list --repo "$repo" --json number,isDraft,headRefName,labels,title \
-  --jq '.[]|"#\(.number) draft=\(.isDraft) \(.headRefName) [\([.labels[].name]|join(","))] \(.title)"' >"$tmp/open-prs"; then
-  echo "FAIL GitHub open-PR query failed; cursor unchanged at $since" >&2
-  exit 1
-fi
-if ! gh api --paginate "repos/$repo/issues?state=all&since=$since&per_page=100" \
-  --jq ".[]|select(.created_at>=\"$since\")|\"#\(.number) \(.user.login) pr=\(.pull_request!=null) \(.title)\"" >"$tmp/issues"; then
-  echo "FAIL GitHub issue query failed; cursor unchanged at $since" >&2
-  exit 1
-fi
-if ! gh api --paginate "repos/$repo/issues/comments?since=$since&per_page=100" \
-  --jq '.[]|"#\(.issue_url|split("/")|last) \(.user.login) \(.body[0:120]|gsub("\n";" "))"' >"$tmp/comments"; then
-  echo "FAIL GitHub comment query failed; cursor unchanged at $since" >&2
-  exit 1
-fi
-if ! gh api --paginate "repos/$repo/pulls/comments?since=$since&per_page=100" \
-  --jq '.[]|"#\(.pull_request_url|split("/")|last) \(.user.login) [inline] \(.body[0:120]|gsub("\n";" "))"' >"$tmp/review-comments"; then
-  echo "FAIL GitHub pull-request review comment query failed; cursor unchanged at $since" >&2
-  exit 1
-fi
-if ! gh run list --repo "$repo" --branch main -L 20 --json name,status,conclusion,headSha \
-  --jq 'group_by(.name)|map(.[0])|.[]|"\(.name) \(.status) \(.conclusion) \(.headSha[0:8])"' >"$tmp/main-ci"; then
-  echo "FAIL GitHub CI query failed; cursor unchanged at $since" >&2
-  exit 1
+# Agents (Linux lead only): pass the saved `t3_thread_list` JSON (no status filter) as THREADS_JSON.
+# Every implementation agent in the roster that is not running is idle and needs its next item now.
+roster=${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/notes/agents.md
+if [ -n "${THREADS_JSON:-}" ] && [ -f "$THREADS_JSON" ] && [ -f "$roster" ]; then
+  echo "== agents"
+  grep -E '^\| [a-z-]+ \| [0-9a-f]{8} ' "$roster" | while IFS='|' read -r _ name id queue _; do
+    name=$(echo "$name" | xargs); id=$(echo "$id" | awk '{print $1}'); queue=$(echo "$queue" | xargs)
+    status=$(jq -r --arg id "$id" '[.threads[]|select(.threadId|contains($id))][0]|"\(.status) \(.updatedAt[5:16])"' "$THREADS_JSON")
+    case "$status" in running*) echo "ok $name running" ;; null*|"") echo "UNKNOWN $name ($id): not in the list, widen the limit" ;; *) echo "IDLE $name ($status) -> send now: $queue" ;; esac
+  done
+elif [ "$(uname -s)" = Linux ]; then
+  echo "== agents: not checked (set THREADS_JSON to the saved t3_thread_list output)"
 fi
 
-# Advance only after every GitHub query succeeded. The timestamp represents
-# the start of the check, so comments created during it are picked up next time.
-if ! printf '%s\n' "$checked_at" >"$state_tmp" || ! mv -f "$state_tmp" "$state"; then
-  echo "FAIL could not save watchdog cursor; previous cursor remains $since" >&2
-  exit 1
-fi
+# Pull requests: what each open one needs, judged from its last review comment against its last commit.
+echo "== pull requests"
+gh pr list --repo "$repo" --json number,title,isDraft,headRefName,mergeable,comments,commits --jq '
+  .[] | select(.isDraft|not) |
+  (.commits|last|.committedDate) as $pushed |
+  ([.comments[]|select(.body|test("^## (レビュー|Mac|Review)"))]|last) as $r |
+  (if $r == null then "NO REVIEW YET (is a reviewer on it?)"
+   elif $r.createdAt < $pushed then "RE-REVIEW (pushed after the review)"
+   elif ($r.body|test("要修正")) then "WAITING ON AUTHOR (要修正)"
+   elif .mergeable == "CONFLICTING" then "CONFLICT: author rebases"
+   else "READY TO MERGE (合格)" end) as $state |
+  "#\(.number) \($state) \(if (.headRefName|startswith("codex/")) then "[Mac] " else "" end)\(.title[0:70])"' || echo "FAIL GitHub pull-request query failed"
 
-echo "== open PRs"; cat "$tmp/open-prs"
-echo "== new issues since $since (author!)"; cat "$tmp/issues"
-echo "== new comments since $since"; cat "$tmp/comments"
-echo "== new inline review comments since $since"; cat "$tmp/review-comments"
-echo "== main CI (latest per workflow)"; cat "$tmp/main-ci"
+# Issues: every open one carries an owner and a priority label.
+echo "== issues missing labels"
+gh issue list --repo "$repo" --state open --limit 300 --json number,title,labels --jq '
+  .[] | ([.labels[].name]) as $l |
+  select(($l|any(startswith("agent:"))|not) or ($l|any(startswith("priority:"))|not)) |
+  "#\(.number) [\($l|join(","))] \(.title[0:70])"' || echo "FAIL GitHub issue query failed"
+
+# Comments since the last run that are not our own agents' reviews or lead notes: someone may be asking.
+checked_at=$(date -u +%FT%TZ)
+echo "== comments since $since to read"
+{ gh api --paginate "repos/$repo/issues/comments?since=$since&per_page=100" \
+    --jq '.[]|"#\(.issue_url|split("/")|last) \(.body[0:140]|gsub("\n";" "))"'
+  gh api --paginate "repos/$repo/pulls/comments?since=$since&per_page=100" \
+    --jq '.[]|"#\(.pull_request_url|split("/")|last) [inline] \(.body[0:140]|gsub("\n";" "))"'
+} 2>/dev/null | grep -vE '^#[0-9]+ (\[inline\] )?(## |Lead|補足|訂正|Review|Updated|Done|Fixed|Decision|Addressed|Owner|Scope|Duplicate|Resolved|Reopened)' || true
+printf '%s\n' "$checked_at" >"$state.tmp" && mv -f "$state.tmp" "$state"
+
+# main: only workflows whose latest finished run failed.
+echo "== main CI failures"
+gh run list --repo "$repo" --branch main -L 60 --json name,status,conclusion,headSha,url --jq '
+  [.[]|select(.status=="completed" and .conclusion!="cancelled" and .conclusion!="skipped")] |
+  group_by(.name) | map(.[0]) | .[] | select(.conclusion!="success") |
+  "MAIN RED \(.name) \(.conclusion) \(.headSha[0:8]) \(.url)"' || echo "FAIL GitHub CI query failed"

@@ -10,13 +10,14 @@ THRESHOLD_MB=${MEMGUARD_THRESHOLD_MB:-8000}
 while sleep 2; do
   available_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
   [ "$available_mb" -ge "$THRESHOLD_MB" ] && continue
-  # Largest rustc first, then the largest linker or test browser, the API crate's compilation
-  # last: only one runs at a time (rustc-gate), it takes 13 minutes, and killing it only made
-  # every build start it over, while the others kept the memory.
+  # The largest build process of any kind (rustc, clippy, C/C++ compilers, linkers, Gradle, test
+  # browsers), the API crate's compilation last: only one runs at a time (rustc-gate) and killing it
+  # only restarts it. Victims under 1 GB are skipped unless memory is nearly gone: killing a 0.2 GB
+  # browser every five seconds (11/30) freed nothing and starved the tests while the machine hung.
   proto=$(pgrep -f -- '--crate-name tokuly_proto ' | tr '\n' ' ')
-  candidates() { ps -eo pid,rss,comm --no-headers --sort=-rss | awk -v skip=" $proto" "$1"' { if (index(skip, " " $1 " ") == 0) { print $1; exit } }'; }
-  victim=$(candidates '$3 == "rustc"')
-  [ -z "$victim" ] && victim=$(candidates '$3 == "mold" || $3 == "ld" || $3 == "chrome"')
+  floor_kb=$(( available_mb < 3000 ? 0 : 1048576 ))
+  pick() { ps -eo pid,rss,comm --no-headers --sort=-rss | awk -v skip=" $proto" -v floor="$floor_kb" "$1"' && $2 >= floor { if (index(skip, " " $1 " ") == 0) { print $1; exit } }'; }
+  victim=$(pick '$3 ~ /^(rustc|clippy-driver|cc1plus|clang\+\+|clang|mold|ld|java|chrome)$/')
   [ -z "$victim" ] && victim=$(ps -eo pid,rss,comm --no-headers --sort=-rss | awk '$3 == "rustc" {print $1; exit}')
   if [ -n "$victim" ]; then
     echo "$(date '+%F %T') available ${available_mb} MB < ${THRESHOLD_MB} MB: killing $(ps -o comm=,rss= -p "$victim" | awk '{printf "%s (%.1f GB)", $1, $2/1048576}') pid $victim"

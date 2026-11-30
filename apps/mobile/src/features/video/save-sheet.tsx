@@ -4,10 +4,10 @@ import { playlistTitle, videoKeys } from "@tokuly/core/video";
 import { Check, Plus } from "lucide-react-native";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyboardAvoidingView, Modal, Pressable, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { create } from "zustand";
 import { Spinner } from "#/components/page";
+import { Sheet } from "#/components/sheet";
 import { useTheme } from "#/lib/theme";
 import { useCreatePlaylist, useMyPlaylists, useSaveTo } from "./data";
 
@@ -33,17 +33,15 @@ export function SaveSheetHost() {
   const target = useSaveTarget((state) => state.video);
   const close = () => useSaveTarget.setState({ video: null });
   return (
-    <Modal visible={target !== null} transparent animationType="slide" onRequestClose={close}>
-      <Pressable accessibilityRole="none" className="flex-1 bg-black/40" onPress={close} />
+    <Sheet visible={target !== null} onClose={close} testID="video-save-sheet">
       {target ? <SaveSheet summary={target} onDone={close} /> : null}
-    </Modal>
+    </Sheet>
   );
 }
 
 function SaveSheet({ summary, onDone }: { summary: video.VideoSummary; onDone(): void }) {
   const { t } = useTranslation("video");
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const playlists = useMyPlaylists(summary.id);
   const saveTo = useSaveTo();
@@ -71,13 +69,10 @@ function SaveSheet({ summary, onDone }: { summary: video.VideoSummary; onDone():
   };
 
   return (
-    <KeyboardAvoidingView behavior="padding">
-      <View
-        testID="video-save-sheet"
-        className="max-h-[520px] gap-1 rounded-t-3xl bg-surface px-2 pt-4"
-        style={{ paddingBottom: insets.bottom + 12 }}
-      >
-        <Text className="px-4 pb-2 text-lg font-black text-ink">{t("save.title")}</Text>
+    <View className="flex-shrink gap-1">
+      <Text className="px-4 pb-2 text-lg font-black text-ink">{t("save.title")}</Text>
+      {/* The rows scroll, so the new playlist's field stays in view when the keyboard leaves less room. */}
+      <ScrollView contentContainerClassName="gap-1" keyboardShouldPersistTaps="handled">
         {playlists.isPending ? (
           <Spinner />
         ) : (
@@ -103,29 +98,29 @@ function SaveSheet({ summary, onDone }: { summary: video.VideoSummary; onDone():
               </Pressable>
             ))
         )}
-        <View className="flex-row items-center gap-2 border-line border-t px-3 pt-3">
-          <TextInput
-            testID="save-new-title"
-            value={title}
-            maxLength={100}
-            onChangeText={setTitle}
-            placeholder={t("app.newPlaylistPlaceholder")}
-            placeholderTextColor={colors["ink-faint"]}
-            className="flex-1 rounded-full bg-surface-2 px-4 py-2.5 text-base text-ink"
-          />
-          <Pressable
-            testID="save-new-create"
-            accessibilityRole="button"
-            accessibilityLabel={t("save.create")}
-            disabled={!title.trim() || busy}
-            onPress={() => void start()}
-            className="flex-row items-center gap-1 rounded-full bg-brand px-4 py-2.5"
-          >
-            <Plus color={colors["on-brand"]} size={18} />
-            <Text className="font-black text-on-brand">{t("save.create")}</Text>
-          </Pressable>
-        </View>
+      </ScrollView>
+      <View className="flex-row items-center gap-2 border-line border-t px-3 pt-3">
+        <TextInput
+          testID="save-new-title"
+          value={title}
+          maxLength={100}
+          onChangeText={setTitle}
+          placeholder={t("app.newPlaylistPlaceholder")}
+          placeholderTextColor={colors["ink-faint"]}
+          className="flex-1 rounded-full bg-surface-2 px-4 py-2.5 text-base text-ink"
+        />
+        <Pressable
+          testID="save-new-create"
+          accessibilityRole="button"
+          accessibilityLabel={t("save.create")}
+          disabled={!title.trim() || busy}
+          onPress={() => void start()}
+          className="flex-row items-center gap-1 rounded-full bg-brand px-4 py-2.5"
+        >
+          <Plus color={colors["on-brand"]} size={18} />
+          <Text className="font-black text-on-brand">{t("save.create")}</Text>
+        </Pressable>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }

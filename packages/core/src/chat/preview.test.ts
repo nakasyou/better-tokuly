@@ -27,6 +27,20 @@ describe("list previews", () => {
     expect(previewText(undefined, ME, false)).toBe("");
   });
 
+  it("names the mini app a message is nothing but the link of", () => {
+    const text = "https://tokuly.example/miniapps/0193f6e2-7a10-7000-8000-000000000001";
+    const link = message({ text });
+    expect(previewText(link, ME, false, { name: "すごろく" })).toBe("✨ ミニアプリ: すごろく");
+    expect(previewText(link, ME, false, { name: "" })).toBe("✨ ミニアプリ");
+    expect(previewText(message({ text, sender: user(ME) }), ME, true, { name: "すごろく" })).toBe(
+      "あなた: ✨ ミニアプリ: すごろく",
+    );
+    expect(previewText(link, ME, false)).toBe(text);
+    expect(previewText(message({ text, deleted: true }), ME, false, { name: "すごろく" })).toBe(
+      "メッセージの送信を取り消しました",
+    );
+  });
+
   it("puts a message with line breaks on one line", () => {
     expect(previewText(message({ text: "一行目\n\n二行目" }), ME, false)).toBe("一行目 二行目");
   });

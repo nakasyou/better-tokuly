@@ -16,7 +16,6 @@ services:
     image: ghcr.io/fa0311/better-tokuly/postgres:edge
     build:
       context: infra/postgres
-    pull_policy: missing
     environment:
       POSTGRES_USER: tokuly
       POSTGRES_DB: tokuly

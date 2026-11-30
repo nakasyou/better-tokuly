@@ -56,3 +56,6 @@ config/tokuly.toml
 
 # what tools/backup.sh writes by default (holds every secret)
 /backups/
+
+# What `tokuly config example` writes before it replaces tokuly.example.toml (backend/README.md).
+tokuly.example.toml.new

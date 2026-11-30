@@ -25,3 +25,44 @@ pub async fn migrate(pool: &PgPool, migrator: &sqlx::migrate::Migrator) -> anyho
 pub async fn ping(pool: &PgPool) -> bool {
     sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(pool).await.is_ok()
 }
+
+/// `text` matched literally inside a `LIKE` / `ILIKE` pattern: the
+/// wildcards `%` and `_` and the escape character `\` (PostgreSQL's default
+/// `ESCAPE`) are escaped.
+pub fn like_literal(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// A `LIKE` pattern matching values that contain `text`.
+pub fn like_contains(text: &str) -> String {
+    format!("%{}%", like_literal(text))
+}
+
+/// A `LIKE` pattern matching values that start with `text`.
+pub fn like_prefix(text: &str) -> String {
+    format!("{}%", like_literal(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn like_wildcards_and_the_escape_are_literal() {
+        assert_eq!(like_literal("50%"), "50\\%");
+        assert_eq!(like_literal("a_b"), "a\\_b");
+        assert_eq!(like_literal("C:\\"), "C:\\\\");
+        assert_eq!(like_literal("\\%_"), "\\\\\\%\\_");
+        assert_eq!(like_literal("夜に駆ける"), "夜に駆ける");
+        assert_eq!(like_contains("100%_達成\\"), "%100\\%\\_達成\\\\%");
+        assert_eq!(like_prefix("a_"), "a\\_%");
+        assert_eq!(like_contains(""), "%%");
+    }
+}

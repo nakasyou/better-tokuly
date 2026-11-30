@@ -10,6 +10,7 @@ import {
   opening,
   personOf,
   QUIET_AFTER_NO_MS,
+  requestSignIn,
 } from "@tokuly/core/miniapps";
 import { answer, type Call, type Card, refuse, type Scope } from "@tokuly/miniapp/protocol";
 import { ArrowLeft, Flag, MoreHorizontal, RotateCw, ShieldOff } from "lucide-react";
@@ -163,6 +164,20 @@ function Frame({
     }
   };
 
+  /** A one-time code for the mini app's server, posted to its approved origin only (`reply`). */
+  const signIn = async (id: string, codeChallenge: string) => {
+    const result = await requestSignIn(
+      (request) => miniAppClient().startMiniAppSignIn(request),
+      miniApp.appId,
+      codeChallenge,
+    );
+    send(
+      "code" in result
+        ? answer(id, { code: result.code })
+        : refuse(id, result.error, result.message),
+    );
+  };
+
   /** Runs a call whose scope (if any) is granted. */
   const run = (id: string, call: Call) => {
     switch (call.method) {
@@ -176,6 +191,8 @@ function Frame({
         return wait({ id, kind: "friends", max: call.max });
       case "shareCard":
         return wait({ id, kind: "share", card: call.card, clientId: crypto.randomUUID() });
+      case "requestSignIn":
+        return void signIn(id, call.codeChallenge);
       case "close":
         send(answer(id, { closed: true }));
         window.location.assign(back);

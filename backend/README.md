@@ -142,7 +142,7 @@ A setting is one such argument with an `env = "TOKULY_<DOMAIN>_<NAME>"`, a
 `tokuly.example.toml`) and a typed value; `bool` takes
 `action = clap::ArgAction::Set`, anything secret `hide_env_values = true`.
 Regenerate the example file after a change
-(`cargo run -p tokuly-server -- config example > tokuly.example.toml`).
+(`cargo run --manifest-path backend/Cargo.toml -p tokuly-server -- config example > tokuly.example.toml.new && mv tokuly.example.toml.new tokuly.example.toml`, from the repository root: a build that fails leaves the old file).
 
 The staff console changes only the keys a domain lists in
 `<YourConfig>::CONSOLE_EDITABLE`. List limits, quotas, retention, intervals,

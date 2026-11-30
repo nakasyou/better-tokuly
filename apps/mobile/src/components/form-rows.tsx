@@ -1,8 +1,8 @@
 import { Check, ChevronDown } from "lucide-react-native";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, Switch, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { useTheme } from "#/lib/theme";
+import { Sheet } from "./sheet";
 
 /** A setting that is on or off, as a row of a `Section`: it saves the moment it moves. */
 export function SwitchRow({
@@ -70,7 +70,6 @@ export function ChoiceRow<T extends string>({
   testID?: string;
 }) {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const current = choices.find((choice) => choice.value === value);
   return (
@@ -89,43 +88,33 @@ export function ChoiceRow<T extends string>({
         </View>
         <ChevronDown size={18} color={colors["ink-faint"]} />
       </Pressable>
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
-        <Pressable
-          accessibilityRole="none"
-          className="flex-1 bg-black/40"
-          onPress={() => setOpen(false)}
-        />
-        <View
-          className="max-h-[80%] rounded-t-3xl bg-surface px-2 pt-3"
-          style={{ paddingBottom: insets.bottom + 12 }}
-        >
-          <Text className="px-4 pb-2 text-center font-black text-ink-soft">{label}</Text>
-          <ScrollView>
-            {choices.map((choice) => {
-              const selected = choice.value === value;
-              return (
-                <Pressable
-                  key={choice.value}
-                  testID={testID && `${testID}-${choice.value}`}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    setOpen(false);
-                    if (!selected) onChange(choice.value);
-                  }}
-                  className={`flex-row items-center gap-3 rounded-2xl px-4 py-3 ${selected ? "bg-brand-soft" : "active:bg-surface-2"}`}
-                >
-                  <View className="flex-1">
-                    <Text className="text-base font-black text-ink">{choice.label}</Text>
-                    {choice.hint && <Text className="text-xs text-ink-soft">{choice.hint}</Text>}
-                  </View>
-                  {selected && <Check size={20} color={colors.brand} />}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      </Modal>
+      <Sheet visible={open} onClose={() => setOpen(false)}>
+        <Text className="px-4 pb-2 text-center font-black text-ink-soft">{label}</Text>
+        <ScrollView>
+          {choices.map((choice) => {
+            const selected = choice.value === value;
+            return (
+              <Pressable
+                key={choice.value}
+                testID={testID && `${testID}-${choice.value}`}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  setOpen(false);
+                  if (!selected) onChange(choice.value);
+                }}
+                className={`flex-row items-center gap-3 rounded-2xl px-4 py-3 ${selected ? "bg-brand-soft" : "active:bg-surface-2"}`}
+              >
+                <View className="flex-1">
+                  <Text className="text-base font-black text-ink">{choice.label}</Text>
+                  {choice.hint && <Text className="text-xs text-ink-soft">{choice.hint}</Text>}
+                </View>
+                {selected && <Check size={20} color={colors.brand} />}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </Sheet>
     </>
   );
 }

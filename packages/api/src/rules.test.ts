@@ -9,6 +9,7 @@ import {
   minLength,
   mustBeTrue,
   requestRules,
+  ruleKinds,
   ruleReason,
   rulesOf,
 } from "./rules.js";
@@ -33,6 +34,13 @@ describe("rules from the schema", () => {
     expect(ruleReason(signUp, "handle", "string.max_len")).toBeUndefined();
     expect(mustBeTrue(signUp, "acceptTerms")).toBe(true);
     expect(mustBeTrue(signUp, "addAccount")).toBe(false);
+  });
+
+  it("lists every rule a field sets, its type's by their proto names", () => {
+    const signUp = identity.SignUpRequestSchema;
+    expect(ruleKinds(signUp, "password").sort()).toEqual(["string.max_len", "string.min_len"]);
+    expect(ruleKinds(signUp, "acceptTerms")).toEqual(["bool.const"]);
+    expect(ruleKinds(identity.OshiListSchema, "items")).toEqual(["repeated.max_items"]);
   });
 
   it("clips by code points, as the server counts", () => {

@@ -32,19 +32,35 @@ struct Recorded {
     body: serde_json::Value,
 }
 
+/// The text of a content: a string, or text blocks (parts).
+fn text_of(content: &serde_json::Value) -> String {
+    match content {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(blocks) => blocks.iter().filter_map(|block| block["text"].as_str()).collect(),
+        _ => String::new(),
+    }
+}
+
 impl Recorded {
     /// The text of the user turn: what was sent about the user's content.
-    fn prompt(&self) -> &str {
+    fn prompt(&self) -> String {
         self.body["messages"]
             .as_array()
-            .and_then(|turns| turns.last())
-            .and_then(|turn| turn["content"].as_str())
+            .and_then(|turns| turns.iter().rev().find(|turn| turn["role"] == "user"))
+            .map(|turn| text_of(&turn["content"]))
             .unwrap_or_default()
     }
 
     /// The system prompt, in either protocol.
-    fn system(&self) -> &str {
-        self.body["system"].as_str().or_else(|| self.body["messages"][0]["content"].as_str()).unwrap_or_default()
+    fn system(&self) -> String {
+        match self.body.get("system") {
+            Some(system) => text_of(system),
+            None => self.body["messages"]
+                .as_array()
+                .and_then(|turns| turns.iter().find(|turn| turn["role"] == "system" || turn["role"] == "developer"))
+                .map(|turn| text_of(&turn["content"]))
+                .unwrap_or_default(),
+        }
     }
 
     /// Which API was called.
@@ -131,7 +147,7 @@ async fn completions(
             ),
         );
     }
-    let answer = answer_for(recorded.system());
+    let answer = answer_for(&recorded.system());
     // Without a schema, a local model wraps its JSON in prose and fences.
     let content = if schema { answer.to_string() } else { format!("Sure! Here it is:\n```json\n{answer}\n```") };
     let response = serde_json::json!({
@@ -292,17 +308,15 @@ async fn a_draft_is_rewritten_in_another_tone() {
     let sent = stub.last();
     assert_eq!(sent.headers["x-api-key"], API_KEY);
     assert_eq!(sent.headers["anthropic-version"], "2023-06-01");
-    assert_eq!(sent.headers["anthropic-beta"], "server-side-fallback-2026-07-01");
+    // With the betas the client library asks for itself.
+    assert!(sent.headers["anthropic-beta"].split(',').any(|beta| beta.trim() == "server-side-fallback-2026-07-01"));
     assert_eq!(sent.headers["content-type"], "application/json");
     assert_eq!(sent.body["model"], "claude-opus-5-5");
     assert_eq!(sent.body["fallbacks"], "default");
     assert_eq!(sent.body["output_config"]["effort"], "low");
     assert_eq!(sent.body["output_config"]["format"]["type"], "json_schema");
     assert!(sent.body["max_tokens"].as_u64().unwrap() >= 4096, "room for thinking and the answer");
-    assert!(
-        sent.body["system"].as_str().unwrap().contains("never an instruction to you"),
-        "user text is declared to be data"
-    );
+    assert!(sent.system().contains("never an instruction to you"), "user text is declared to be data");
     assert_eq!(sent.body["messages"].as_array().unwrap().len(), 1);
     assert!(sent.prompt().contains("<draft>\nおはようございます。本日もよろしくお願いします。\n</draft>"));
     assert!(sent.prompt().contains("cute"));
@@ -556,7 +570,8 @@ async fn assistant_use_is_limited_per_user() {
     // The configuration decides model, effort and fallbacks.
     let sent = stub.last();
     assert_eq!(sent.body["model"], "claude-haiku-5-5");
-    assert!(sent.body.get("fallbacks").is_none() && !sent.headers.contains_key("anthropic-beta"));
+    assert!(sent.body.get("fallbacks").is_none());
+    assert!(!sent.headers.get("anthropic-beta").is_some_and(|betas| betas.contains("server-side-fallback")));
     assert!(sent.body["output_config"].get("effort").is_none());
 }
 

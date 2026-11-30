@@ -403,5 +403,10 @@ test.describe("mini apps", () => {
     await expect(card).toHaveAttribute("href", new RegExp(`/miniapps/${appId}\\?`));
     // The message is nothing but the link: its card alone, no address above it.
     await expect(page.getByText(`/miniapps/${appId}`, { exact: false })).toHaveCount(0);
+    // And the list says which app it was, not where it lives.
+    await page.goto("/chat");
+    await expect(
+      page.getByTestId("conversation-row").filter({ hasText: yui.displayName }),
+    ).toContainText(`あなた: ✨ ミニアプリ: ${name}`);
   });
 });

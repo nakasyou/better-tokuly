@@ -86,11 +86,12 @@ export function useLiveRoom(stream: live.Stream): LiveRoom {
       }
     });
     const { release } = client.subscribe(topic, {
-      // In effect (first, or back after a gap): the stream and its chat as read before may lack
-      // what was pushed in between (the user's own events too, which a reconnect also missed).
+      // In effect (first, or back after a gap): the stream, its chat and its polls as read before
+      // may lack what was pushed in between (the user's own events too, which a reconnect also
+      // missed): a poll that opened or closed meanwhile.
       onSubscribed: () => {
         refreshStream(queryClient, streamId);
-        void reread(queryClient, [liveKeys.chat(streamId)]);
+        void reread(queryClient, [liveKeys.chat(streamId), liveKeys.polls(streamId)]);
       },
       // Blocked by the streamer, unfriended, narrowed to members, deleted: the page reads the
       // stream again and lands where a stranger would (as when a watching report says so).

@@ -3,8 +3,8 @@
 //!
 //! **Message text leaves this server when these features are used**: they
 //! call the AI service the user's requests are routed to ([`settings`]):
-//! Anthropic, OpenAI, or an OpenAI-compatible server the operator chose
-//! ([`providers`]). Only the text a feature needs is sent — the draft; the
+//! Anthropic, OpenAI, or an OpenAI-compatible server the operator chose,
+//! through `rig` and the outbound guard ([`agent`]). Only the text a feature needs is sent — the draft; the
 //! last few text messages of a conversation labelled "me"/"other"; the
 //! text of one message — never names, handles, IDs or attachments. Nothing
 //! is sent unless a user calls one of the three RPCs (or talks to Tokuly Bot).
@@ -34,12 +34,11 @@ use crate::{
 
 pub(crate) mod agent;
 pub(crate) mod bot;
-pub(crate) mod providers;
 pub(crate) mod settings;
 mod svc;
 pub(crate) mod tools;
 
-use providers::{Anthropic, Endpoint, Failure, OpenAi, Provider, Task};
+use agent::{BotTools, Connected, Failure};
 use settings::{NoRoute, Route};
 
 /// Longest draft that can be rewritten, in characters.
@@ -142,53 +141,25 @@ struct Translated {
 
 /// A provider ready for one user's requests.
 pub(crate) struct Assistant {
-    provider: Box<dyn Provider>,
-    kind: AiProvider,
-    model: String,
-    base_url: String,
-    timeout: Duration,
+    connected: Connected,
 }
 
 impl Assistant {
     /// Connects a route to its service.
     fn new(chat: &Chat, route: Route) -> AppResult<Self> {
-        let Route { settings, api_key } = route;
-        let timeout = Duration::from_secs(chat.cfg.ai_timeout_seconds);
-        let invalid_url = |e: url::ParseError| {
-            tracing::error!(provider = ?settings.provider, error = %e, "the AI base URL does not parse");
-            ai_unavailable()
-        };
-        let endpoint = |url| Endpoint { url, policy: chat.ai_policy(), allowance: settings.allowance(), timeout };
-        let provider: Box<dyn Provider> = match settings.provider {
-            AiProvider::AI_PROVIDER_ANTHROPIC => Box::new(Anthropic {
-                endpoint: endpoint(Anthropic::endpoint_url(&settings.base_url).map_err(invalid_url)?),
-                api_key: api_key.unwrap_or_default(),
-                version: chat.cfg.anthropic_version.clone(),
-                model: settings.model.clone(),
-                effort: chat.cfg.ai_effort.clone(),
-                refusal_fallback: chat.cfg.ai_refusal_fallback,
-            }),
-            kind => Box::new(OpenAi {
-                endpoint: endpoint(OpenAi::endpoint_url(&settings.base_url).map_err(invalid_url)?),
-                api_key,
-                model: settings.model.clone(),
-                reasoning_effort: chat.cfg.openai_reasoning_effort.clone(),
-                compatible: kind == AiProvider::AI_PROVIDER_OPENAI_COMPATIBLE,
-            }),
-        };
-        Ok(Self { provider, kind: settings.provider, model: settings.model, base_url: settings.base_url, timeout })
+        Ok(Self { connected: Connected::new(chat, route) })
     }
 
     /// Sends one request and returns the model's answer parsed as `T`.
     async fn complete<T: DeserializeOwned>(&self, system: &str, user: &str, schema: serde_json::Value) -> AppResult<T> {
-        let task = Task { system, user, schema: &schema };
+        let run = &self.connected;
         let exchange = async {
             let mut attempt = 1;
             loop {
-                match self.provider.attempt(&task).await {
+                match self.attempt(system, user, &schema).await {
                     Ok(answer) => break Ok(answer),
                     Err(Failure::Transient(reason)) if attempt < MAX_ATTEMPTS => {
-                        tracing::warn!(attempt, %reason, provider = ?self.kind, "AI request failed; retrying");
+                        tracing::warn!(attempt, %reason, provider = ?run.kind, "AI request failed; retrying");
                         tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt) * u64::from(attempt))).await;
                         attempt += 1;
                     }
@@ -197,34 +168,115 @@ impl Assistant {
             }
         };
         // Retries included, a user does not wait longer than one timeout.
-        let answer = match tokio::time::timeout(self.timeout, exchange).await {
+        let answer = match tokio::time::timeout(run.timeout, exchange).await {
             Ok(Ok(answer)) => answer,
-            Ok(Err(Failure::Permanent(reason))) => {
-                tracing::error!(%reason, provider = ?self.kind, model = %self.model, "AI request rejected; check the AI configuration");
+            Ok(Err(Failure::Permanent { reason, .. })) => {
+                tracing::error!(%reason, provider = ?run.kind, model = %run.model_name, "AI request rejected; check the AI configuration");
                 return Err(ai_unavailable());
             }
             Ok(Err(Failure::Transient(reason))) => {
-                tracing::warn!(%reason, provider = ?self.kind, "AI request failed");
+                tracing::warn!(%reason, provider = ?run.kind, "AI request failed");
                 return Err(ai_unavailable());
             }
             Ok(Err(Failure::Refused)) => return Err(ai_refused()),
             Err(_) => {
-                tracing::warn!(provider = ?self.kind, "AI request timed out");
+                tracing::warn!(provider = ?run.kind, "AI request timed out");
                 return Err(ai_unavailable());
             }
         };
         decode_answer(answer).map_err(|reason| {
-            tracing::warn!(%reason, provider = ?self.kind, "AI answer does not match the schema");
+            tracing::warn!(%reason, provider = ?run.kind, "AI answer does not match the schema");
             ai_unavailable()
         })
     }
+
+    /// One attempt at an answer in JSON of `schema`: constrained by the
+    /// service (Anthropic's `output_config.format`, OpenAI's strict
+    /// `response_format`). A compatible server that rejects `response_format`
+    /// is asked again with the schema spelled out in the system prompt, and
+    /// its answer read leniently.
+    async fn attempt(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &serde_json::Value,
+    ) -> Result<serde_json::Value, Failure> {
+        let run = &self.connected;
+        let fields = match run.kind {
+            AiProvider::AI_PROVIDER_ANTHROPIC => json_fields(
+                serde_json::json!({ "output_config": { "format": { "type": "json_schema", "schema": schema } } }),
+            ),
+            _ => json_fields(serde_json::json!({
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": { "name": "answer", "strict": true, "schema": schema },
+                },
+            })),
+        };
+        let none = BotTools::default();
+        let text = match run.run(system, user, &none, fields, 1).await {
+            Err(Failure::Permanent { status: Some(status), .. }) if run.compatible() && rejects_schema(status) => {
+                tracing::info!(status, "the compatible AI server rejected response_format; asking for plain JSON");
+                let prompted = format!(
+                    "{system}\n\nAnswer with one JSON object that matches this JSON schema, and nothing else (no prose, no code fences):\n{schema}"
+                );
+                run.run(&prompted, user, &none, serde_json::Map::new(), 1).await?
+            }
+            answer => answer?,
+        };
+        let text = text.trim();
+        let parsed = serde_json::from_str(text);
+        // A compatible server may ignore the schema: read it leniently.
+        let parsed = if run.compatible() { parsed.or_else(|e| lenient_json(text).ok_or(e)) } else { parsed };
+        parsed.map_err(|e| Failure::Permanent {
+            status: None,
+            reason: format!("the answer is not the requested JSON: {}", json_error(&e)),
+        })
+    }
+}
+
+/// The fields of a JSON object.
+fn json_fields(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    match value {
+        serde_json::Value::Object(fields) => fields,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// Whether a compatible server's answer says it does not understand
+/// `response_format`: a client error that is not about the key, the model
+/// or the rate.
+fn rejects_schema(status: u16) -> bool {
+    matches!(status, 400 | 415 | 422 | 501)
+}
+
+/// The JSON object inside an answer that wraps it in prose or code fences
+/// (local models do), or a reasoning model's `<think>` section.
+fn lenient_json(text: &str) -> Option<serde_json::Value> {
+    let text = match text.rfind("</think>") {
+        Some(end) => &text[end + "</think>".len()..],
+        None => text,
+    };
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    if end < start {
+        return None;
+    }
+    serde_json::from_str::<serde_json::Value>(&text[start..=end]).ok().filter(|value| value.is_object())
+}
+
+/// What went wrong with a JSON value, without serde's message, which may
+/// quote the value (model output derived from user text): the category
+/// and the position only. For log lines.
+fn json_error(error: &serde_json::Error) -> String {
+    format!("{:?} error at line {} column {}", error.classify(), error.line(), error.column())
 }
 
 /// The answer as `T`, or a description of why not that is safe to log:
 /// serde's own messages quote the values they could not use, which here is
 /// model output derived from user text.
 fn decode_answer<T: DeserializeOwned>(answer: serde_json::Value) -> Result<T, String> {
-    serde_json::from_value(answer).map_err(|e| providers::json_error(&e))
+    serde_json::from_value(answer).map_err(|e| json_error(&e))
 }
 
 /// A cache key for the translation of `text` into `language` by one model:
@@ -241,7 +293,8 @@ fn translation_key(assistant_id: &str, message_id: Uuid, text: &str, language: &
 impl Assistant {
     /// What identifies the translations of this assistant.
     fn cache_id(&self) -> String {
-        format!("{}|{}|{}", self.kind as i32, self.model, self.base_url)
+        let run = &self.connected;
+        format!("{}|{}|{}", run.kind as i32, run.model_name, run.base_url)
     }
 }
 
@@ -435,6 +488,16 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_wrapped_in_prose_fences_or_thinking_is_found() {
+        let found = |text: &str| lenient_json(text).map(|value| value["text"].clone());
+        assert_eq!(found("{\"text\":\"a\"}"), Some("a".into()));
+        assert_eq!(found("Sure!\n```json\n{\"text\":\"b\"}\n```"), Some("b".into()));
+        assert_eq!(found("<think>{\"text\":\"no\"}</think>{\"text\":\"c\"}"), Some("c".into()));
+        assert_eq!(found("no json here"), None);
+        assert_eq!(found("[1, 2]"), None);
+    }
 
     #[test]
     fn every_tone_has_an_instruction() {

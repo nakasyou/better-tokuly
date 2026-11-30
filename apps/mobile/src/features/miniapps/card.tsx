@@ -1,5 +1,5 @@
-import type { chat } from "@tokuly/api";
-import { tokenize } from "@tokuly/core/chat";
+import { chat } from "@tokuly/api";
+import { type LinkedMiniApp, tokenize } from "@tokuly/core/chat";
 import { type MiniAppLink, miniAppLinkAlone, readMiniAppLink } from "@tokuly/core/miniapps";
 import { router } from "expo-router";
 import { Sparkles } from "lucide-react-native";
@@ -19,6 +19,24 @@ export function miniAppLinkOf(href: string): MiniAppLink | undefined {
 /** The mini app a message is nothing but the link of: its card stands for the whole message. */
 export function miniAppAlone(text: string): MiniAppLink | undefined {
   return miniAppLinkAlone(text, WEB_URL);
+}
+
+/**
+ * The mini app a message is nothing but the link of, as a chat list's preview
+ * names it (`previewText`): its name, "" while it loads. Nothing for any
+ * other message, and for a link whose app cannot be opened (the bubble shows
+ * the address then, and so does the list).
+ */
+export function useLinkedMiniApp(message: chat.Message | undefined): LinkedMiniApp | undefined {
+  const link =
+    message?.kind === chat.MessageKind.TEXT && !message.deleted
+      ? miniAppAlone(message.text)
+      : undefined;
+  const query = useMiniApp(link?.appId ?? "");
+  if (!link) return undefined;
+  const miniApp = query.data?.miniApp;
+  if (miniApp) return { name: miniApp.name };
+  return query.isPending ? { name: "" } : undefined;
 }
 
 /** Opens a mini app; with the conversation it was opened from, it can share a card back. */

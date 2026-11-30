@@ -18,6 +18,8 @@ export {
   personOf,
   QUIET_AFTER_NO_MS,
   readMiniAppLink,
+  requestSignIn,
+  type SignInAnswer,
   type Step,
 } from "./model";
 export { miniAppKeys, miniAppQueries } from "./queries";

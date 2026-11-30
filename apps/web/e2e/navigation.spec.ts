@@ -280,6 +280,22 @@ test("sign-up says what is wrong under each field, and puts the server's refusal
   await expect(page).toHaveURL(/\/map$/);
 });
 
+test("signing in with a field left empty says which, before asking the server", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.locator('form button[type="submit"]').click();
+  await expect(page.getByText("メールアドレスかハンドルを入れてね")).toBeVisible();
+  await expect(page.getByText("パスワードを入れてね")).toBeVisible();
+  // A wrong pair is the server's answer, under the form (it does not say which field).
+  await page.getByLabel("メールアドレス または ハンドル").fill("nobody_here");
+  await page.getByLabel("パスワード").fill("not a password");
+  await page.locator('form button[type="submit"]').click();
+  await expect(
+    page.getByText("メールアドレス、ハンドル、またはパスワードがちがいます"),
+  ).toBeVisible();
+});
+
 test("a redirect that would leave the app is ignored", async ({ page }) => {
   await page.goto("/signup?redirect=//example.com/");
   await expect(page).toHaveURL(/\/signup$/);

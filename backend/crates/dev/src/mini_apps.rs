@@ -10,6 +10,7 @@ use std::{collections::HashSet, time::Duration};
 
 use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
 use tokuly_core::{
+    db,
     outbound::{self, Localized, NotificationRequest},
     prelude::*,
 };
@@ -46,7 +47,17 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
         "あなたがその都度選んだ友達の表示名とアイコンを見る（友達リストは見えません）",
         "See the display name and picture of the friends you pick each time (never your friend list)",
     ),
+    (
+        "account",
+        "このアプリのサーバーが、このアプリ専用のIDであなたを確認できるようにする（Tokulyのアカウントは使えません）",
+        "Let this app's server recognise you by your ID for this app (it cannot use your Tokuly account)",
+    ),
 ];
+
+/// The scope whose sign-in the mini app's own server redeems (`StartMiniAppSignIn`).
+pub(crate) const ACCOUNT: &str = "account";
+/// Sign-ins one person starts per minute, across mini apps.
+const SIGN_INS_PER_MINUTE: u32 = 20;
 
 fn describe(scopes: &[String]) -> Vec<MiniAppScope> {
     SCOPES
@@ -221,11 +232,6 @@ fn mini_app(app_id: Uuid, live: MiniAppManifest, developer: tokuly_proto::common
     }
 }
 
-/// `query` as a `LIKE … ESCAPE '\'` pattern matching any text that contains it.
-fn contains_pattern(query: &str) -> String {
-    format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
-}
-
 impl Dev {
     async fn mini_app_row(&self, app_id: Uuid) -> AppResult<Option<MiniAppRow>> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE app_id = $1")))
@@ -291,7 +297,7 @@ impl Dev {
 
     /// The ID `user_id` has for this mini app: a keyed hash, so mini apps
     /// cannot match people across each other or with Tokuly's IDs.
-    fn app_user_id(&self, app_id: Uuid, user_id: Uuid) -> String {
+    pub(crate) fn app_user_id(&self, app_id: Uuid, user_id: Uuid) -> String {
         let mac = self.core.keys.mac("dev.mini-app.person", format!("{app_id}:{user_id}").as_bytes());
         tokuly_core::keys::b64url(&mac[..16])
     }
@@ -347,6 +353,12 @@ impl MiniAppService for Dev {
             let (launch_url, _) =
                 launch_url(&req.launch_url, self.cfg.mini_app_allow_loopback, &self.core.cfg.public_host())?;
             let scopes = check_scopes(&req.scopes)?;
+            ensure!(
+                app.confidential || !scopes.iter().any(|scope| scope == ACCOUNT),
+                precondition,
+                "MINI_APP_SCOPE_NEEDS_SECRET",
+                "`account` needs an application with a client secret: its server redeems the sign-in"
+            );
             self.core.cache.rate_limit(&format!("dev-mini-app-update:{owner}"), 60, Duration::from_secs(3600)).await?;
             // Looked up before the transaction: it reads through the pool.
             let icon = ImageChange::resolve(self, owner, req.icon_asset_id.as_deref()).await?;
@@ -450,6 +462,56 @@ impl MiniAppService for Dev {
         .await
     }
 
+    async fn start_mini_app_sign_in(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, StartMiniAppSignInRequest>,
+    ) -> ServiceResult<StartMiniAppSignInResponse> {
+        handle(async {
+            let (user_id, session_id) = ctx.require_session().map(|auth| (auth.user_id, auth.session_id))?;
+            ensure!(
+                crate::sign_ins::is_s256_challenge(request.code_challenge),
+                invalid,
+                "CODE_CHALLENGE_INVALID",
+                "the code challenge is not an S256 challenge"
+            );
+            self.core
+                .cache
+                .rate_limit(&format!("dev-mini-app-sign-in:{user_id}"), SIGN_INS_PER_MINUTE, Duration::from_secs(60))
+                .await?;
+            let (_, approved) = self.openable_mini_app(request.app_id).await?;
+            let granted = self.granted_scopes(&approved, user_id).await?;
+            ensure!(
+                granted.iter().any(|scope| scope == ACCOUNT),
+                denied,
+                "MINI_APP_SCOPE_NOT_GRANTED",
+                "the person has not let this mini app's server recognise them"
+            );
+            // The application may have given up its secret since the manifest was approved.
+            let app = self
+                .find_app(approved.app_id)
+                .await?
+                .ok_or_else(|| AppError::not_found("MINI_APP_NOT_FOUND", "mini app not found"))?;
+            ensure!(
+                app.confidential,
+                precondition,
+                "MINI_APP_SCOPE_NEEDS_SECRET",
+                "this mini app's application has no client secret"
+            );
+            let code = self.issue_sign_in_code(approved.app_id, user_id, session_id, request.code_challenge).await?;
+            // A withdrawal deletes the grant, then the codes. Asked again now that the code is
+            // in the store: either this sees the grant gone and takes the code back, or the code
+            // was there before the grant went and the withdrawal removes it. Never a valid code
+            // for a grant that is gone (no lock is held across the two stores).
+            if !self.granted_scopes(&approved, user_id).await?.iter().any(|scope| scope == ACCOUNT) {
+                self.withdraw_sign_in_code(&code).await?;
+                bail!(denied, "MINI_APP_SCOPE_NOT_GRANTED", "the person has just withdrawn this mini app");
+            }
+            ok(StartMiniAppSignInResponse { code, ..Default::default() })
+        })
+        .await
+    }
+
     async fn list_mini_apps(
         &self,
         ctx: RequestContext,
@@ -469,7 +531,7 @@ impl MiniAppService for Dev {
             let page = Page::from_view(request.page.as_option(), MAX_STORE_PAGE_SIZE);
             let after: Option<(Time, Uuid)> = page.decode()?;
             let (after_at, after_id) = after.unzip();
-            let pattern = (!query.is_empty()).then(|| contains_pattern(&query.to_lowercase()));
+            let pattern = (!query.is_empty()).then(|| db::like_contains(&query.to_lowercase()));
             let mut rows: Vec<MiniAppRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "{SELECT} WHERE live_name IS NOT NULL AND approved_at IS NOT NULL
                    AND ($1::text IS NULL OR lower(live_name) LIKE $1 ESCAPE '\\')
@@ -558,6 +620,11 @@ impl MiniAppService for Dev {
                     .bind(user_id)
                     .execute(&self.core.db)
                     .await?;
+                // Its server's sign-in ends with it, after the grant is gone: a sign-in started
+                // meanwhile either sees the grant gone or left its code for this to remove
+                // (the store revokes by client and person:
+                // the application's other tokens for this person go too, the safe side).
+                self.revoke_sign_ins(app_id, user_id).await?;
             }
             ok(RevokeMiniAppGrantResponse::default())
         })

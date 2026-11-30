@@ -4,7 +4,6 @@ import { common, plans, toDate } from "@tokuly/api";
 import {
   forgetPlan,
   formFromPlan,
-  formProblem,
   isHostLike,
   type PlanFormValue,
   planTimeText,
@@ -31,6 +30,7 @@ import { Card, Chip } from "#/components/ui/card";
 import { ConfirmDialog } from "#/components/ui/confirm";
 import { Dialog } from "#/components/ui/dialog";
 import { TextField } from "#/components/ui/field";
+import { refuseFields, useAppForm } from "#/components/ui/form";
 import { Menu, type MenuAction } from "#/components/ui/menu";
 import { EmptyState, Page, Skeleton } from "#/components/ui/page";
 import { ShareToChat } from "#/features/chat";
@@ -44,7 +44,7 @@ import { buildIcs, downloadIcs } from "../ics";
 import { Checklist } from "./checklist";
 import { planIcsEvent } from "./model";
 import { Participants } from "./participants";
-import { PlanForm } from "./plan-form";
+import { PLAN_FIELD_OF_REASON, PlanFields } from "./plan-form";
 import { RsvpCard } from "./rsvp";
 import { CostSplit } from "./split";
 
@@ -93,7 +93,8 @@ function LoadedPlan({ plan }: { plan: plans.Plan }) {
   const { t, i18n } = useTranslation("plans");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState<{ before: PlanFormValue; value: PlanFormValue }>();
+  /** The form as it was when editing began: what the update is told changed against. */
+  const [editing, setEditing] = useState<PlanFormValue>();
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const [leaving, setLeaving] = useState(false);
@@ -108,19 +109,6 @@ function LoadedPlan({ plan }: { plan: plans.Plan }) {
   const subject = { type: common.SubjectType.PLAN, id: plan.id };
   const onError = (error: unknown) => toast.error(errorMessage(error, { namespace: "plans" }));
 
-  const update = useMutation({
-    mutationFn: (edit: { before: PlanFormValue; value: PlanFormValue }) =>
-      answerPlan(
-        queryClient,
-        plan.id,
-        planClient().updatePlan(toUpdateRequest(plan.id, edit.before, edit.value, planTimeZone())),
-      ),
-    onSuccess: () => {
-      setEditing(undefined);
-      toast.success(t("plan.saved"));
-    },
-    onError,
-  });
   const cancel = useMutation({
     mutationFn: () =>
       answerPlan(
@@ -161,7 +149,7 @@ function LoadedPlan({ plan }: { plan: plans.Plan }) {
             icon: <Pencil />,
             onSelect: () => {
               const form = formFromPlan(plan, planTimeZone());
-              setEditing({ before: form, value: form });
+              setEditing(form);
             },
           },
         ]
@@ -196,7 +184,6 @@ function LoadedPlan({ plan }: { plan: plans.Plan }) {
   ];
   const until = !cancelled && !plan.over ? untilText(i18n, plan.time, planTimeZone()) : undefined;
   const cancelledAt = toDate(plan.cancelledAt);
-  const editProblem = editing ? formProblem(editing.value, planTimeZone()) : null;
 
   return (
     <Page
@@ -326,28 +313,9 @@ function LoadedPlan({ plan }: { plan: plans.Plan }) {
         </div>
       </div>
 
-      <Dialog
-        open={Boolean(editing)}
-        onOpenChange={(open) => !open && setEditing(undefined)}
-        title={t("plan.editTitle")}
-        footer={
-          <Button
-            loading={update.isPending}
-            disabled={Boolean(editProblem)}
-            onClick={() => editing && update.mutate(editing)}
-          >
-            {t("plan.save")}
-          </Button>
-        }
-      >
-        {editing && (
-          <PlanForm
-            value={editing.value}
-            onChange={(value) => setEditing({ ...editing, value })}
-            problem={editProblem ? t(`plan.form.errors.${editProblem}`) : null}
-          />
-        )}
-      </Dialog>
+      {editing && (
+        <PlanEditDialog plan={plan} before={editing} onClose={() => setEditing(undefined)} />
+      )}
       <ConfirmDialog
         open={cancelling}
         onOpenChange={setCancelling}
@@ -389,5 +357,50 @@ function LoadedPlan({ plan }: { plan: plans.Plan }) {
         label={plan.title}
       />
     </Page>
+  );
+}
+
+/** Changing a plan: only what changed is sent, so someone else's change made meanwhile stays. */
+function PlanEditDialog({
+  plan,
+  before,
+  onClose,
+}: {
+  plan: plans.Plan;
+  before: PlanFormValue;
+  onClose(): void;
+}) {
+  const { t } = useTranslation("plans");
+  const queryClient = useQueryClient();
+  const form = useAppForm({
+    defaultValues: before,
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        await answerPlan(
+          queryClient,
+          plan.id,
+          planClient().updatePlan(toUpdateRequest(plan.id, before, value, planTimeZone())),
+        );
+        onClose();
+        toast.success(t("plan.saved"));
+      } catch (error) {
+        const text = refuseFields(formApi, error, PLAN_FIELD_OF_REASON, "plans");
+        if (text) toast.error(text);
+      }
+    },
+  });
+  return (
+    <form.AppForm>
+      <Dialog
+        open
+        onOpenChange={(open) => !open && onClose()}
+        title={t("plan.editTitle")}
+        footer={<form.SubmitButton form="plan-edit-form">{t("plan.save")}</form.SubmitButton>}
+      >
+        <form.Form id="plan-edit-form">
+          <PlanFields form={form} withInvitees={false} />
+        </form.Form>
+      </Dialog>
+    </form.AppForm>
   );
 }

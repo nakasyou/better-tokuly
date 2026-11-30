@@ -7,6 +7,7 @@ import { View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RootError, ScreenError } from "#/components/screen-error";
+import { SheetHost } from "#/components/sheet";
 import { AccountScope } from "#/features/session/account-scope";
 import { startSession } from "#/features/session/session";
 import { useSessionStore } from "#/features/session/store";
@@ -26,6 +27,7 @@ void startSession();
  *
  * A screen that throws while rendering shows `ScreenError` in its place: every
  * navigator under this stack inherits it, so the tabs and the other screens stay.
+ * Every `Sheet` is drawn at `SheetHost`, over all of it.
  */
 export default function RootLayout() {
   const theme = useTheme();
@@ -55,6 +57,7 @@ export default function RootLayout() {
                 <Stack.Screen name="(auth)" />
                 <Stack.Screen name="+not-found" />
               </Stack>
+              <SheetHost />
             </AccountScope>
           </I18nextProvider>
         </SafeAreaProvider>

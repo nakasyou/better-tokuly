@@ -45,9 +45,9 @@ A card is a chat message whose text ends in `<web origin>/miniapps/<app id>[?p=<
 clients draw it as the mini app's card. Opening it loads
 `/miniapps/<id>?p=<path>&c=<conversation>&o=<approved origin>` as a new page:
 
-- The page's Content-Security-Policy adds `o` (a bare `https` origin; `http`
-  on a loopback address outside production) to `frame-src`, on this page
-  only. The page frames the mini app only after `GetMiniApp` confirmed that
+- The page's Content-Security-Policy makes `o` (a bare `https` origin; `http`
+  on a loopback address outside production) its only `frame-src`: no link
+  preview player either, since the bridge answers that frame's window. The page frames the mini app only after `GetMiniApp` confirmed that
   origin, and reloads itself with the right one when they differ, so a
   hand-made `o` allows a frame nothing ever loads.
 - The frame shows the launch URL, or the card's path on the same origin.
@@ -69,7 +69,7 @@ the web and on the phone. The mini app picked is sent as its link alone
   `allow-same-origin` stays off; everything a mini app fetches, its own
   module scripts included, is a CORS request from origin `null`, so its
   server answers with `Access-Control-Allow-Origin: *` and no credentials.
-- **Pinned origin.** `frame-src` holds the approved origin, so neither the
+- **Pinned origin.** `frame-src` holds the approved origin alone, so neither the
   mini app nor anything it links to can turn the frame into another site.
   Launch URLs are `https`, on a domain that is not Tokuly's or under it.
 - **Who is talking.** The host answers a message only when it comes from the
@@ -120,10 +120,33 @@ Request `{ protocol: "tokuly.miniapp.v1", id, call }`, answered once with
 | `getProfile` | — | `profile` | `{ id, name, avatarUrl }`: the mini app's ID for the person |
 | `pickFriends` | `max` (1-20, default 20) | `friends` | the picked people, as `getProfile` |
 | `shareCard` | `card: { title (1-60), text (≤200), path (on the mini app's origin, ≤500) }` | a conversation | `{ shared: true }` |
+| `requestSignIn` | `codeChallenge` (RFC 7636 `S256`) | `account` | `{ code }`: a one-time code for the mini app's server |
 | `close` | — | — | `{ closed: true }`, then the page goes back to the chat |
 
 Error codes: `INVALID_REQUEST`, `UNKNOWN_METHOD`, `SCOPE_NOT_REQUESTED`,
 `CONSENT_DENIED`, `CANCELLED`, `NOT_IN_CONVERSATION`, `BUSY`, `UNAVAILABLE`.
+
+## Signing in to the mini app's server
+
+With the `account` scope, a mini app's server can know who it is talking to
+without trusting its page. The design and threat model are in #916.
+
+- The server makes a PKCE verifier for the browser session and gives the page its
+  `S256` challenge. The page calls `requestSignIn`, and Tokuly
+  (`StartMiniAppSignIn`) puts an authorization code in the OAuth store for the
+  mini app's application, scope `miniapp:account`, backed by the session that
+  asked. It is redeemed once, within the code lifetime. The page hands the code to its server, which
+  redeems it at `POST /oauth/token` (`authorization_code`, `code_verifier`, the
+  client secret) and introspects the token at `POST /oauth/introspect` (RFC 7662,
+  authenticated as the client).
+- Introspection describes only a client's own `miniapp:account` tokens. Its
+  `sub` is the person's ID for this mini app: the bridge's `id`, an HMAC per app.
+  The Tokuly user ID the store keeps inside never goes out. Every other token
+  is `active: false`.
+- A `miniapp:account` token opens no API: the token verifier refuses it. Neither
+  consent screen grants that scope (`SCOPE_NOT_ALLOWED`), and only an
+  application with a client secret may ask for `account`
+  (`MINI_APP_SCOPE_NEEDS_SECRET`).
 
 ## In the mobile app
 

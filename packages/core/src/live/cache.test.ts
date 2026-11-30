@@ -1,8 +1,16 @@
 import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
 import { live } from "@tokuly/api";
 import { describe, expect, it, vi } from "vitest";
-import { LiveChats, liveQueries, patchStream, refreshStream, storePoll } from "./cache";
+import {
+  LiveChats,
+  liveQueries,
+  patchStream,
+  raidTargetGone,
+  refreshStream,
+  storePoll,
+} from "./cache";
 import { liveKeys } from "./keys";
 
 /** A chat client whose reads answer when the test says so. */
@@ -225,5 +233,20 @@ describe("reading a stream's page again", () => {
       ),
     );
     unwatch();
+  });
+});
+
+describe("raidTargetGone", () => {
+  const refused = (reason: string) =>
+    new ConnectError(reason, Code.FailedPrecondition, { "x-tokuly-error": reason });
+
+  it("names a pick that went off air or out of reach since the list was read", () => {
+    expect(raidTargetGone(refused("RAID_TARGET_NOT_LIVE"))).toBe(true);
+    expect(raidTargetGone(refused("RAID_TARGET_NOT_FOUND"))).toBe(true);
+  });
+
+  it("keeps the pick for anything else (a limit, a network error)", () => {
+    expect(raidTargetGone(refused("RATE_LIMITED"))).toBe(false);
+    expect(raidTargetGone(new Error("offline"))).toBe(false);
   });
 });

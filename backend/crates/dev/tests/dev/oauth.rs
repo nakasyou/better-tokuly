@@ -978,6 +978,8 @@ async fn clients_configure_themselves_from_the_metadata_document() {
     assert_eq!(metadata["issuer"], "http://localhost:8080/api");
     assert_eq!(metadata["token_endpoint"], "http://localhost:8080/api/oauth/token");
     assert_eq!(metadata["authorization_endpoint"], "http://localhost:8080/oauth/authorize");
+    // Both servers advertise it (one builder): a mini app's server introspects its sign-ins there.
+    assert_eq!(metadata["introspection_endpoint"], "http://localhost:8080/api/oauth/introspect");
     assert_eq!(metadata["code_challenge_methods_supported"], serde_json::json!(["S256"]));
     assert_eq!(metadata["response_types_supported"], serde_json::json!(["code"]));
     assert!(

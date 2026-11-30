@@ -168,6 +168,8 @@ export default {
     hello: "👋 Waved",
     povRequest: "📸 POV request",
     povReply: "📸 Sent a POV",
+    miniApp: "✨ Mini app: {{name}}",
+    miniAppLoading: "✨ Mini app",
   },
   system: {
     groupCreated: "{{actor}} created the group “{{name}}”",

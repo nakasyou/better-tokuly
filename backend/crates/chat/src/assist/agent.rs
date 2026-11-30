@@ -3,9 +3,9 @@
 //! ([`rig_agent`], over the provider wires of [`rig_core`]).
 //!
 //! The runtime has no HTTP engine of its own here: every request goes
-//! through [`GuardedHttp`], the same outbound guard as the other AI requests
-//! ([`super::providers`]): the URL, what its name resolves to, the peer, and
-//! a capped answer. It also notes when the model declined, since a run that
+//! through [`GuardedHttp`], the outbound guard ([`tokuly_core::egress`]):
+//! the URL, what its name resolves to, the peer, and a capped answer. The
+//! assistant's requests ([`super::Assistant`]) are runs too, without tools. It also notes when the model declined, since a run that
 //! ends that way reports only a failed completion.
 use std::{
     sync::{
@@ -31,16 +31,18 @@ use tokuly_core::{
 use tokuly_proto::chat::AiProvider;
 use url::Url;
 
-use super::{
-    MAX_ATTEMPTS, ai_refused, ai_unavailable,
-    providers::{FALLBACK_BETA, MAX_ANSWER_BYTES, MAX_TOKENS},
-    settings::Route,
-    tools::PlansTool,
-};
+use super::{MAX_ATTEMPTS, ai_refused, ai_unavailable, settings::Route, tools::PlansTool};
 use crate::Chat;
 
-/// Model calls in one run: the question, a tool or two, the answer.
+/// Model calls in one run of the bot: the question, a tool or two, the answer.
 const MAX_TURNS: usize = 4;
+/// Room for the answer. Models may think before they write, and thinking
+/// counts towards this limit, so it is far more than the answers need.
+pub(crate) const MAX_TOKENS: u32 = 16000;
+/// The most of an answer that is read.
+const MAX_ANSWER_BYTES: usize = 1 << 20;
+/// Beta that enables Anthropic's `fallbacks: "default"`.
+const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
 /// The bot's transport (see the module).
 #[derive(Clone)]
@@ -69,6 +71,10 @@ impl GuardedHttp {
         let client = builder.user_agent("Tokuly/1.0").build().map_err(http_client::Error::permanent)?;
         let mut outgoing = client.request(parts.method, url);
         for (name, value) in &parts.headers {
+            // A server without keys (a local one) gets no `Authorization` at all, not an empty one.
+            if name == http::header::AUTHORIZATION && value.as_bytes().trim_ascii() == b"Bearer" {
+                continue;
+            }
             outgoing = outgoing.header(name, value);
         }
         let mut response = outgoing.body(body).send().await.map_err(|e| match egress::refusal_of(&e) {
@@ -141,20 +147,33 @@ impl BotTools {
     }
 }
 
-/// One answer of the bot, ready to run.
-pub(crate) struct BotRun {
-    model: DynModel<Completion>,
-    /// Body fields the wires have no option for (effort, fallbacks).
-    extra: serde_json::Value,
-    refused: Arc<AtomicBool>,
-    kind: AiProvider,
-    model_name: String,
-    timeout: Duration,
+/// Why a run gave no answer.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// Worth another attempt: the service did not answer, or answered "busy".
+    Transient(String),
+    /// Will not get better by retrying (a rejected request, a wrong key, a
+    /// cut-off answer); the status, when the service answered with one.
+    Permanent { status: Option<u16>, reason: String },
+    /// The model declined.
+    Refused,
 }
 
-impl BotRun {
-    /// Connects the asker's route to its service, with the settings the
-    /// assistant's other requests use (`Assistant::new`).
+/// The asker's route (their choice, their key, the operator's URL) as a
+/// model, with the settings every AI request uses: the Anthropic version,
+/// effort and refusal fallback, OpenAI's reasoning effort.
+pub(crate) struct Connected {
+    model: DynModel<Completion>,
+    /// Body fields the wires have no option for (effort, fallbacks).
+    extra: serde_json::Map<String, serde_json::Value>,
+    refused: Arc<AtomicBool>,
+    pub kind: AiProvider,
+    pub model_name: String,
+    pub base_url: String,
+    pub timeout: Duration,
+}
+
+impl Connected {
     pub(crate) fn new(chat: &Chat, route: Route) -> Self {
         let Route { settings, api_key } = route;
         let timeout = Duration::from_secs(chat.cfg.ai_timeout_seconds);
@@ -175,6 +194,8 @@ impl BotRun {
                     extra.insert("output_config".into(), serde_json::json!({ "effort": chat.cfg.ai_effort }));
                 }
                 if chat.cfg.ai_refusal_fallback {
+                    // A request the safety classifiers decline is retried by the API on the
+                    // fallback model Anthropic recommends for that case.
                     config = config.with_beta(FALLBACK_BETA);
                     extra.insert("fallbacks".into(), "default".into());
                 }
@@ -193,89 +214,184 @@ impl BotRun {
         };
         Self {
             model,
-            extra: serde_json::Value::Object(extra),
+            extra,
             refused,
             kind: settings.provider,
             model_name: settings.model,
+            base_url: settings.base_url,
             timeout,
         }
+    }
+
+    /// An OpenAI-compatible server rather than a provider itself.
+    pub(crate) fn compatible(&self) -> bool {
+        self.kind == AiProvider::AI_PROVIDER_OPENAI_COMPATIBLE
+    }
+
+    /// One attempt: `prompt` under `system`, with `tools` (and nothing else)
+    /// at hand and `fields` over the request body (an object merges into the
+    /// one of the same name), for at most `turns` model calls. The answer's
+    /// text.
+    pub(crate) async fn run(
+        &self,
+        system: &str,
+        prompt: &str,
+        tools: &BotTools,
+        fields: serde_json::Map<String, serde_json::Value>,
+        turns: usize,
+    ) -> Result<String, Failure> {
+        self.refused.store(false, Ordering::Relaxed);
+        let mut builder = AgentBuilder::new(self.model.clone())
+            .preamble(system)
+            .max_tokens(u64::from(MAX_TOKENS))
+            .additional_params(serde_json::Value::Object(merged(&self.extra, fields)));
+        if let Some(plans) = &tools.plans {
+            builder = builder.tool(plans.clone());
+        }
+        let answered = builder.build().prompt(prompt).max_turns(turns).await;
+        // A declined answer must never pass for one: rig reads a Chat Completions `refusal` as
+        // text, so the transport's note decides, whatever the run returned.
+        if self.refused.load(Ordering::Relaxed) {
+            return Err(Failure::Refused);
+        }
+        match answered {
+            Ok(response) => Ok(response
+                .content
+                .iter()
+                .filter_map(|content| match content {
+                    AssistantContent::Text(text) => Some(text.text.as_str()),
+                    _ => None,
+                })
+                .collect()),
+            Err(e) if refusal(&e) => Err(Failure::Refused),
+            Err(e) if retryable(&e) => Err(Failure::Transient(failure_of(&e))),
+            Err(e) => Err(Failure::Permanent { status: status_of(&e), reason: failure_of(&e) }),
+        }
+    }
+}
+
+/// `extra` with `fields` over it; an object in both is merged one level down
+/// (`output_config` carries both the effort and the answer's format).
+fn merged(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    fields: serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = extra.clone();
+    for (key, value) in fields {
+        match (out.get_mut(&key), value) {
+            (Some(serde_json::Value::Object(held)), serde_json::Value::Object(more)) => held.extend(more),
+            (_, value) => {
+                out.insert(key, value);
+            }
+        }
+    }
+    out
+}
+
+/// One answer of the bot, ready to run.
+pub(crate) struct BotRun {
+    connected: Connected,
+}
+
+impl BotRun {
+    pub(crate) fn new(chat: &Chat, route: Route) -> Self {
+        Self { connected: Connected::new(chat, route) }
     }
 
     /// Runs the model on `prompt` with `tools` (and nothing else) at hand,
     /// and returns its answer. Transient failures are tried again; retries
     /// included, a run never takes longer than the AI timeout.
     pub(crate) async fn answer(&self, system: &str, prompt: &str, tools: &BotTools) -> AppResult<String> {
+        let run = &self.connected;
         let exchange = async {
             let mut attempt = 1;
             loop {
-                let mut builder = AgentBuilder::new(self.model.clone())
-                    .preamble(system)
-                    .max_tokens(u64::from(MAX_TOKENS))
-                    .additional_params(self.extra.clone());
-                if let Some(plans) = &tools.plans {
-                    builder = builder.tool(plans.clone());
-                }
-                self.refused.store(false, Ordering::Relaxed);
-                let answered = builder.build().prompt(prompt).max_turns(MAX_TURNS).await;
-                // A declined answer must never be posted as the bot's: rig reads a Chat Completions
-                // `refusal` as text, so the transport's note decides, whatever the run returned.
-                if self.refused.load(Ordering::Relaxed) {
-                    break Err(ai_refused());
-                }
-                match answered {
-                    Ok(response) => {
-                        break Ok(response
-                            .content
-                            .iter()
-                            .filter_map(|content| match content {
-                                AssistantContent::Text(text) => Some(text.text.as_str()),
-                                _ => None,
-                            })
-                            .collect::<String>());
-                    }
-                    Err(e) if attempt < MAX_ATTEMPTS && retryable(&e) => {
-                        tracing::warn!(attempt, failure = %failure_of(&e), provider = ?self.kind, "bot run failed; retrying");
+                match run.run(system, prompt, tools, serde_json::Map::new(), MAX_TURNS).await {
+                    Ok(answer) => break Ok(answer),
+                    Err(Failure::Refused) => break Err(ai_refused()),
+                    Err(Failure::Transient(failure)) if attempt < MAX_ATTEMPTS => {
+                        tracing::warn!(attempt, %failure, provider = ?run.kind, "bot run failed; retrying");
                         tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt) * u64::from(attempt))).await;
                         attempt += 1;
                     }
-                    Err(e) => {
-                        tracing::error!(failure = %failure_of(&e), provider = ?self.kind, model = %self.model_name, "bot run failed");
+                    Err(Failure::Transient(failure) | Failure::Permanent { reason: failure, .. }) => {
+                        tracing::error!(%failure, provider = ?run.kind, model = %run.model_name, "bot run failed");
                         break Err(ai_unavailable());
                     }
                 }
             }
         };
-        match tokio::time::timeout(self.timeout, exchange).await {
+        match tokio::time::timeout(run.timeout, exchange).await {
             Ok(answer) => answer,
             Err(_) => {
-                tracing::warn!(provider = ?self.kind, "bot run timed out");
+                tracing::warn!(provider = ?run.kind, "bot run timed out");
                 Err(ai_unavailable())
             }
         }
     }
 }
 
-/// Worth another attempt: the service did not answer, or answered "busy".
+/// Worth another attempt: the service did not answer, or answered "busy"
+/// (408, 409, 429 or a server error, Anthropic's 529 "overloaded" included).
 fn retryable(error: &PromptError) -> bool {
-    matches!(error, PromptError::Provider(e) if e.is_retryable())
+    let busy = status_of(error).is_some_and(|status| matches!(status, 408 | 409 | 429) || status >= 500);
+    busy || match error {
+        PromptError::Provider(e) => e.is_retryable(),
+        PromptError::Report(report) => report.retryable,
+        _ => false,
+    }
+}
+
+/// The model declined, as the library reports it.
+fn refusal(error: &PromptError) -> bool {
+    matches!(error, PromptError::Report(report) if report.refusal)
+}
+
+/// The status the service answered with, if it did. A failure inside a run
+/// (rather than of a lone completion) arrives as a report.
+fn status_of(error: &PromptError) -> Option<u16> {
+    match error {
+        PromptError::Provider(e) => e.provider_response_status().map(|status| status.as_u16()),
+        PromptError::Report(report) => report.http_status,
+        _ => None,
+    }
 }
 
 /// What failed, for a log line: the kind of failure and the status only.
 /// The error's message may quote the service's answer, which quotes user
 /// text.
 fn failure_of(error: &PromptError) -> String {
-    match error {
-        PromptError::Provider(e) => match e.provider_response_status() {
-            Some(status) => format!("{:?} HTTP {status}", e.kind()),
-            None => format!("{:?}", e.kind()),
-        },
+    let kind = match error {
+        PromptError::Provider(e) => format!("{:?}", e.kind()),
+        PromptError::Report(report) => format!("{:?}", report.kind),
+        PromptError::MaxTurns { .. } => "max turns".to_owned(),
         _ => "agent run".to_owned(),
+    };
+    match status_of(error) {
+        Some(status) => format!("{kind} HTTP {status}"),
+        None => kind,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::declined;
+    use super::{declined, merged};
+
+    #[test]
+    fn body_fields_merge_one_object_level_down() {
+        let extra = serde_json::json!({ "output_config": { "effort": "low" }, "fallbacks": "default" });
+        let fields = serde_json::json!({ "output_config": { "format": { "type": "json_schema" } } });
+        let (serde_json::Value::Object(extra), serde_json::Value::Object(fields)) = (extra, fields) else {
+            unreachable!()
+        };
+        assert_eq!(
+            serde_json::Value::Object(merged(&extra, fields)),
+            serde_json::json!({
+                "output_config": { "effort": "low", "format": { "type": "json_schema" } },
+                "fallbacks": "default",
+            })
+        );
+    }
 
     #[test]
     fn a_declined_answer_is_noticed_in_either_api() {

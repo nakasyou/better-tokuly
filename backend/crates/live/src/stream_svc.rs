@@ -819,7 +819,9 @@ impl LiveStreamService for Live {
                 viewer_count: viewers,
                 ..Default::default()
             };
-            self.push_to_stream(stream.id, Event::Raid(Box::new(raid))).await;
+            // The notice names the target: those in a block with its streamer neither
+            // get it nor follow the audience there.
+            self.push_chat_event(&stream, Some(target.owner_id), Event::Raid(Box::new(raid))).await;
 
             let notice = ChatNotice {
                 kind: ChatNoticeKind::CHAT_NOTICE_KIND_RAID.into(),
@@ -839,6 +841,8 @@ impl LiveStreamService for Live {
                     stamp_id: None,
                     gift: None,
                     notice: Some(&notice),
+                    // It names the raiding channel: hidden from those in a block with its streamer.
+                    about_user_id: Some(stream.owner_id),
                 },
             )
             .await?;

@@ -1,3 +1,5 @@
+import { notes } from "@tokuly/api";
+import { protoMaxItems } from "@tokuly/core/proto-rules";
 import * as v from "valibot";
 
 /**
@@ -12,7 +14,8 @@ import * as v from "valibot";
 /** Antennas one person may have (`MAX_ANTENNAS`). */
 export const ANTENNAS_MAX = 5;
 export const ANTENNA_NAME_MAX = 30;
-export const KEYWORD_GROUPS_MAX = 10;
+/** Keyword groups an antenna may have (`AntennaInput.keywords`). */
+export const KEYWORD_GROUPS_MAX = protoMaxItems(notes.AntennaInputSchema, "keywords");
 export const WORDS_PER_GROUP_MAX = 5;
 export const EXCLUDE_WORDS_MAX = 10;
 export const WORD_MAX = 50;

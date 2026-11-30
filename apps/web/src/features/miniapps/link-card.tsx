@@ -1,4 +1,6 @@
-import { type MiniAppLink, miniAppHref } from "@tokuly/core/miniapps";
+import { chat } from "@tokuly/api";
+import type { LinkedMiniApp } from "@tokuly/core/chat";
+import { type MiniAppLink, miniAppHref, miniAppLinkAlone } from "@tokuly/core/miniapps";
 import { Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 import { EmojiText } from "#/features/emoji";
@@ -77,4 +79,22 @@ export function MiniAppLinkCard({
       </span>
     </a>
   );
+}
+
+/**
+ * The mini app a message is nothing but the link of, as a chat list's preview
+ * names it (`previewText`): its name, "" while it loads. Nothing for any
+ * other message, and for a link whose app cannot be opened (the card shows
+ * the address then, and so does the list).
+ */
+export function useLinkedMiniApp(message: chat.Message | undefined): LinkedMiniApp | undefined {
+  const link =
+    message?.kind === chat.MessageKind.TEXT && !message.deleted
+      ? miniAppLinkAlone(message.text, window.location.origin)
+      : undefined;
+  const query = useMiniApp(link?.appId ?? "");
+  if (!link) return undefined;
+  const miniApp = query.data?.miniApp;
+  if (miniApp) return { name: miniApp.name };
+  return query.isPending ? { name: "" } : undefined;
 }

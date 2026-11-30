@@ -22,9 +22,7 @@ env:
             PASSWORD: ${PASSWORD}
 
       # yui sent the mini app's card into our chat.
-      - runFlow:
-          file: ../subflows/open-tab.yaml
-          env: { TAB: "tab-chats" }
+      - tapOn: { id: "tab-chats" }
       - extendedWaitUntil:
           visible: { id: "${'conversation-' + output.yuiName}" }
           timeout: 20000

@@ -1,6 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type common, live } from "@tokuly/api";
-import { authorName, CHAT_MAX_LENGTH, chatLineRights, patchStream } from "@tokuly/core/live";
+import {
+  authorName,
+  CHAT_MAX_LENGTH,
+  CHAT_ROLE_KEYS,
+  chatLineRights,
+  patchStream,
+} from "@tokuly/core/live";
 import { formatCount } from "@tokuly/core/video";
 import { Pin, PinOff, Send, Timer, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -13,7 +19,7 @@ import { errorMessage } from "#/lib/errors";
 import { RestrictDialog } from "./restrict-dialog";
 import { addOwnMessage, useChat } from "./room";
 
-const { ChatMessageKind, ChatRole } = live;
+const { ChatMessageKind } = live;
 
 /** Slow mode choices, in seconds; `key` is `chatSettings.slow.<key>`. */
 const SLOW_MODES = [
@@ -34,7 +40,9 @@ export function ChatPanel({ stream }: { stream: live.Stream }) {
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={t("chat.title")}>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b-2 border-line px-3">
-        <h2 className="flex-1 font-black">{t("chat.title")}</h2>
+        {/* The tab above names the chat; the heading stays for screen readers. */}
+        <h2 className="sr-only">{t("chat.title")}</h2>
+        <span className="flex-1" />
         {stream.viewer?.isOwner && stream.chat && <SlowMode stream={stream} chat={stream.chat} />}
       </header>
       {stream.pinnedMessage && <PinnedLine stream={stream} message={stream.pinnedMessage} />}
@@ -193,14 +201,7 @@ function ChatLine({
   }
   const author = message.author?.user;
   const gift = message.kind === ChatMessageKind.GIFT ? message.gift : undefined;
-  const role =
-    message.role === ChatRole.OWNER
-      ? "owner"
-      : message.role === ChatRole.MODERATOR
-        ? "moderator"
-        : message.role === ChatRole.SUBSCRIBER
-          ? "subscriber"
-          : undefined;
+  const role = CHAT_ROLE_KEYS[message.role];
   return (
     <li
       className={cn(

@@ -3196,6 +3196,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpx"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfabaf0e8a17a6fb7977fac3bd5846488462edb9f8b246605835483a5501e698"
+dependencies = [
+ "geo-types",
+ "thiserror 1.0.69",
+ "time",
+ "xml-rs",
+]
+
+[[package]]
 name = "group"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8578,6 +8590,7 @@ dependencies = [
  "flate2",
  "futures",
  "geo",
+ "gpx",
  "h3o",
  "moka",
  "parking_lot 0.13.0",
@@ -8589,6 +8602,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "time",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -8602,6 +8616,7 @@ dependencies = [
  "tracing",
  "tzf-rs",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -8884,6 +8899,7 @@ dependencies = [
  "connectrpc-build",
  "protoc-gen-protovalidate-buffa",
  "protovalidate-buffa",
+ "protovalidate-buffa-protos",
  "serde",
  "serde_json",
 ]
@@ -10524,6 +10540,12 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
 ]
+
+[[package]]
+name = "xml-rs"
+version = "0.8.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xmlparser"

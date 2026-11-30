@@ -67,7 +67,7 @@ export {
   sendChangesViewer,
 } from "./outgoing";
 export { type FetchPage, MessagePager, type Position } from "./pager";
-export { chatSentences } from "./preview";
+export { chatSentences, type LinkedMiniApp } from "./preview";
 export { chatTimes, mentionAt, playTime, type Token, tokenize } from "./text";
 export {
   buildRows,

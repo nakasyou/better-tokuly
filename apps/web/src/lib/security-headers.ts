@@ -116,7 +116,9 @@ function realtimeUrls(env: Env): string[] {
 
 /**
  * The `Content-Security-Policy` of a page. `embeddable` pages may be framed by
- * any site; `miniApp` is the one mini-app origin the page may frame.
+ * any site; `miniApp` is the one origin the mini-app page may frame, and then
+ * the only one: the bridge answers that frame's window, so nothing but the
+ * approved mini app may ever be in it (no link preview players there).
  */
 export function contentSecurityPolicy(
   deployment: Deployment,
@@ -138,7 +140,7 @@ export function contentSecurityPolicy(
     "media-src": ["'self'", "blob:", ...deployment.media, ...deployment.files],
     "connect-src": ["'self'", ...deployment.connect, ...deployment.files],
     "worker-src": ["'self'", "blob:"],
-    "frame-src": miniApp ? [...EMBED_ORIGINS, miniApp] : EMBED_ORIGINS,
+    "frame-src": miniApp ? [miniApp] : EMBED_ORIGINS,
     "object-src": ["'none'"],
     "base-uri": ["'self'"],
     "form-action": ["'self'"],

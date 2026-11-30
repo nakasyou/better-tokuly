@@ -29,7 +29,7 @@ use std::time::Duration;
 use chrono::{DateTime, Datelike as _, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
-use tokuly_core::{events, prelude::*};
+use tokuly_core::{db, events, prelude::*};
 use tokuly_media::assets;
 use tokuly_proto::{
     common::{AudienceRef, LocalizedText, Visibility},
@@ -1198,7 +1198,7 @@ impl Identity {
     /// bot and locked accounts do not count.
     pub(crate) async fn suggest_tags(&self, category: i32, query: &str) -> AppResult<Vec<TagSuggestion>> {
         let key = tag_key(query);
-        let pattern = format!("{}%", key.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let pattern = db::like_prefix(&key);
         // Counted in the database first: the tags enough people show, most
         // shown first (a bound on rows read would cut off whatever sorts
         // after a popular beginning). Locked accounts only lower a count, so

@@ -3,10 +3,15 @@ import {
   type DescMessage,
   getOption,
   hasOption,
+  isFieldSet,
   type MessageShape,
 } from "@bufbuild/protobuf";
 import type { Validator } from "@bufbuild/protovalidate";
-import { type FieldRules, field as fieldRules } from "./gen/buf/validate/validate_pb.js";
+import {
+  type FieldRules,
+  FieldRulesSchema,
+  field as fieldRules,
+} from "./gen/buf/validate/validate_pb.js";
 import { reason, rule_reasons } from "./gen/tokuly/common/v1/options_pb.js";
 
 /**
@@ -25,6 +30,31 @@ export function rulesOf(schema: DescMessage, name: string): FieldRules | undefin
   return field && hasOption(field, fieldRules) ? getOption(field, fieldRules) : undefined;
 }
 
+/**
+ * Every rule a field's `buf.validate` sets, by its proto name: `required`,
+ * `ignore`, `cel`, and the rules of its type (`string.min_len`,
+ * `repeated.max_items`, `bool.const`…). `example` values are documentation,
+ * not rules, and are left out. A form that runs some of a field's rules
+ * itself checks this list, so that a rule it does not run cannot go unseen.
+ */
+export function ruleKinds(schema: DescMessage, name: string): string[] {
+  const rules = rulesOf(schema, name);
+  if (!rules) return [];
+  const kinds = FieldRulesSchema.fields
+    .filter((field) => field.oneof?.name !== "type" && isFieldSet(rules, field))
+    .map((field) => field.name);
+  const typed = FieldRulesSchema.fields.find(
+    (field) => field.oneof?.name === "type" && field.localName === rules.type.case,
+  );
+  if (typed?.message && rules.type.value) {
+    const value = rules.type.value as MessageShape<DescMessage>;
+    for (const field of typed.message.fields)
+      if (field.name !== "example" && isFieldSet(value, field))
+        kinds.push(`${typed.name}.${field.name}`);
+  }
+  return kinds;
+}
+
 /** The most characters (code points, as the server counts) a string field takes. */
 export function maxLength(schema: DescMessage, name: string): number | undefined {
   const rules = rulesOf(schema, name)?.type;
@@ -38,6 +68,14 @@ export function minLength(schema: DescMessage, name: string): number | undefined
   const rules = rulesOf(schema, name)?.type;
   return rules?.case === "string" && rules.value.minLen !== undefined
     ? Number(rules.value.minLen)
+    : undefined;
+}
+
+/** The fewest entries a list field takes. */
+export function minItems(schema: DescMessage, name: string): number | undefined {
+  const rules = rulesOf(schema, name)?.type;
+  return rules?.case === "repeated" && rules.value.minItems !== undefined
+    ? Number(rules.value.minItems)
     : undefined;
 }
 

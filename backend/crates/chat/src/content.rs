@@ -1,6 +1,6 @@
 //! What a message may contain, free of I/O: text normalisation and limits,
 //! `@mentions`, the first link, emoji recognition and previews.
-use tokuly_core::{emoji, language, links, prelude::*};
+use tokuly_core::{db, emoji, language, links, prelude::*};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Longest message text / media caption, in characters.
@@ -142,16 +142,7 @@ pub fn search_pattern(query: &str) -> AppResult<String> {
         "QUERY_INVALID",
         "a search query is 1-{MAX_QUERY_CHARS} characters"
     );
-    let mut pattern = String::with_capacity(query.len() + 2);
-    pattern.push('%');
-    for c in query.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            pattern.push('\\');
-        }
-        pattern.push(c);
-    }
-    pattern.push('%');
-    Ok(pattern)
+    Ok(db::like_contains(query))
 }
 
 /// Validates a BCP 47 language tag ("ja", "en-US", "zh-Hant") and returns it
