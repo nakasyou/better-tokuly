@@ -27,6 +27,7 @@ RANDOM_PERCENT = 20
 RERANK_WINDOW = 64
 SEED_REPEATS = 10
 INFERENCE_BATCH_SIZE = 32
+MISTRAL_MODEL_TYPES = {"mistral", "mistral3", "voxtral", "ministral", "pixtral"}
 
 
 def queries_from_full_validation(data: Path, validation_fraction: float, max_history: int):
@@ -222,7 +223,12 @@ def main():
     articles, queries, published_ids, publication_times, cutoff, popularity = queries_from_full_validation(
         args.dataset_dir, validation_fraction, max_history
     )
-    tokenizer = AutoTokenizer.from_pretrained(str(args.model_dir))
+    model_type = json.loads((args.model_dir / "config.json").read_text()).get("model_type")
+    tokenizer_options = {}
+    if model_type not in MISTRAL_MODEL_TYPES:
+        # Transformers 4.57.3-4.x can misclassify local, large-vocabulary BERT tokenizers.
+        tokenizer_options["fix_mistral_regex"] = False
+    tokenizer = AutoTokenizer.from_pretrained(str(args.model_dir), **tokenizer_options)
     if torch.backends.mps.is_available():
         device = torch.device("mps")
     elif torch.cuda.is_available():
