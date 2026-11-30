@@ -19,12 +19,13 @@ env:
 # A missing JS shim then produces a location result instead of a saved OS denial.
 # Serve apps/mobile/maestro/fixtures/miniapp-geolocation on port 5181:
 #   python3 -m http.server 5181 --bind 127.0.0.1 --directory apps/mobile/maestro/fixtures/miniapp-geolocation
-# Set UDID to a dedicated, booted iOS Simulator (never rely on Maestro's default target):
+# Set UDID to a dedicated, booted iOS Simulator. The wrapper rejects physical devices
+# and any later Maestro device override:
 #   UDID=<isolated-simulator-udid>
 # With an isolated stack's web and Mailpit endpoints on 53258 and 58058, run once
 # on iOS 26 and once on iOS 27+:
-#   maestro test --device="$UDID" apps/mobile/maestro/flows/miniapp-geolocation.yaml --env SERVER=http://localhost:53258 --env MINIAPP=http://127.0.0.1:5181 --env MAILPIT=http://127.0.0.1:58058 --env REQUIRE_RUN=yes --env EXPECTED_GEO_MODE='JS shim geolocation denial E2E' --env DEV_CLIENT_URL='exp+tokuly://?__expo_url=http%3A%2F%2Flocalhost%3A8084'
-#   maestro test --device="$UDID" apps/mobile/maestro/flows/miniapp-geolocation.yaml --env SERVER=http://localhost:53258 --env MINIAPP=http://127.0.0.1:5181 --env MAILPIT=http://127.0.0.1:58058 --env REQUIRE_RUN=yes --env EXPECTED_GEO_MODE='Native geolocation denial E2E' --env DEV_CLIENT_URL='exp+tokuly://?__expo_url=http%3A%2F%2Flocalhost%3A8084'
+#   apps/mobile/maestro/scripts/run-miniapp-geolocation.sh "$UDID" --env SERVER=http://localhost:53258 --env MINIAPP=http://127.0.0.1:5181 --env MAILPIT=http://127.0.0.1:58058 --env REQUIRE_RUN=yes --env EXPECTED_GEO_MODE='JS shim geolocation denial E2E' --env DEV_CLIENT_URL='exp+tokuly://?__expo_url=http%3A%2F%2Flocalhost%3A8084'
+#   apps/mobile/maestro/scripts/run-miniapp-geolocation.sh "$UDID" --env SERVER=http://localhost:53258 --env MINIAPP=http://127.0.0.1:5181 --env MAILPIT=http://127.0.0.1:58058 --env REQUIRE_RUN=yes --env EXPECTED_GEO_MODE='Native geolocation denial E2E' --env DEV_CLIENT_URL='exp+tokuly://?__expo_url=http%3A%2F%2Flocalhost%3A8084'
 - runScript: ../scripts/miniapp-split.js
 - runFlow:
     when:
