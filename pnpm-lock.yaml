@@ -656,6 +656,9 @@ importers:
       '@tokuly/realtime':
         specifier: workspace:*
         version: link:../../packages/realtime
+      '@tokuly/webrtc':
+        specifier: workspace:*
+        version: link:../../packages/webrtc
       clsx:
         specifier: 'catalog:'
         version: 2.1.1
@@ -789,6 +792,9 @@ importers:
       '@tokuly/realtime':
         specifier: workspace:*
         version: link:../../packages/realtime
+      '@tokuly/webrtc':
+        specifier: workspace:*
+        version: link:../../packages/webrtc
       class-variance-authority:
         specifier: 'catalog:'
         version: 0.7.1
@@ -1166,6 +1172,18 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.1.1(@types/node@26.6.6)(jsdom@26.1.0(supports-color@8.1.1))(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)(terser@5.51.4))
+
+  packages/webrtc:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.1(@types/node@26.6.6)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)(terser@5.51.4))
 
 packages:
 

@@ -1,4 +1,4 @@
-import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import {
   type Account,
   expect as baseExpect,
@@ -135,6 +135,16 @@ test.describe("on a wide screen", () => {
     await page.keyboard.press("ArrowRight");
     await expect(edge).toHaveAttribute("aria-valuenow", "400");
 
+    // From here on nothing reaches the account before the page goes: the saves are held on the
+    // way, as when the page is reloaded or closed within a save's wait. (The account never has
+    // the layout these steps end with.)
+    let holding = true;
+    let held: Route | undefined;
+    await page.route("**/UpdateSettings", (route) => {
+      if (holding) held = route;
+      else void route.continue();
+    });
+
     // Removed from its menu (opened with "M"), and back with "undo".
     await page.keyboard.press("5");
     await page.keyboard.press("m");
@@ -147,14 +157,34 @@ test.describe("on a wide screen", () => {
     await page.getByRole("menuitem", { name: "列をはずす" }).click();
     const left = ["ホーム", "メンション", "お知らせ", "#decktest"];
     await expect.poll(() => columnNames(page)).toEqual(left);
+    await expect.poll(() => held !== undefined).toBe(true);
+    holding = false;
 
-    // The layout is the account's: after a reload it is as it was left.
+    // After a reload it is as it was left, also once the account's older copy has arrived:
+    // this one is saved to the account instead.
+    const asLeft = async () => {
+      await expect.poll(() => columnNames(page)).toEqual(left);
+      await expect(page.getByRole("separator", { name: "メンションの幅" })).toHaveAttribute(
+        "aria-valuenow",
+        "400",
+      );
+    };
+    const arrived = page.waitForResponse((response) => response.url().endsWith("/GetSettings"));
+    const resaved = page.waitForResponse((response) => response.url().endsWith("/UpdateSettings"), {
+      timeout: 10_000,
+    });
     await page.reload();
-    await expect.poll(() => columnNames(page)).toEqual(left);
-    await expect(page.getByRole("separator", { name: "メンションの幅" })).toHaveAttribute(
-      "aria-valuenow",
-      "400",
-    );
+    // The held save never arrives: the page it came from is gone.
+    await held?.abort().catch(() => {});
+    await arrived;
+    await resaved;
+    await asLeft();
+
+    // The layout is the account's: read from it again, it is the same.
+    const read = page.waitForResponse((response) => response.url().endsWith("/GetSettings"));
+    await page.reload();
+    await read;
+    await asLeft();
   });
 
   test("a note and a profile open inside the column, and the column goes back to its timeline", async ({

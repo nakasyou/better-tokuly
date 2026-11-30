@@ -670,6 +670,8 @@ impl HistoryService for Geo {
                     .execute(&mut *tx)
                     .await?;
                 if include_footprints {
+                    // Imported history of that time goes too, shared or not.
+                    self.delete_import_cells(&mut tx, user_id, from, to).await?;
                     let removed = sqlx::query("DELETE FROM geo_cells WHERE user_id = $1 AND res = 9 AND first_at >= $2 AND first_at < $3")
                         .bind(user_id)
                         .bind(from)

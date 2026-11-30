@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { common } from "@tokuly/api";
+import { GROUP_NAME_MAX, groupMembersRule, groupNameRule } from "@tokuly/core/chat/rules";
 import { ChevronLeft, ChevronRight, UsersRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import * as v from "valibot";
 import { Avatar } from "#/components/ui/avatar";
-import { Button } from "#/components/ui/button";
 import { Dialog } from "#/components/ui/dialog";
-import { TextField } from "#/components/ui/field";
+import { FormError, refuseFields, useAppForm } from "#/components/ui/form";
 import { EmptyState, Skeleton } from "#/components/ui/page";
 import { EmojiText } from "#/features/emoji";
 import { profileClient } from "#/lib/api";
@@ -15,7 +16,6 @@ import { useMe } from "#/stores/session";
 import { conversationClient, useCapabilities } from "./api";
 import { BotMark, TalkToBotRow } from "./bot";
 import { putConversation } from "./conversations";
-import { errorMessage } from "./errors";
 import { FriendPicker } from "./friend-picker";
 import { GroupIconPicker } from "./group-icon";
 import { useOpenDirect } from "./open-direct";
@@ -222,72 +222,87 @@ function StartDirect({
   );
 }
 
+/** Which field a refusal of the server belongs under. */
+const GROUP_FIELD_OF_REASON = {
+  GROUP_NAME_INVALID: "name",
+  NO_MEMBERS: "members",
+  TOO_MANY_MEMBERS: "members",
+} as const;
+
+/** A new group, by the rules of `@tokuly/core/chat/rules`; a refusal lands under its field. */
 function CreateGroup({ onDone }: { onDone(conversationId: string): void }) {
   const { t } = useTranslation("chat");
   const queryClient = useQueryClient();
   const capabilities = useCapabilities();
-  const [name, setName] = useState("");
   const [icon, setIcon] = useState<{ assetId: string; url: string } | null>(null);
-  const [members, setMembers] = useState<common.UserSummary[]>([]);
-  const [creating, setCreating] = useState(false);
-  const trimmed = name.trim();
-
-  const create = async () => {
-    setCreating(true);
-    try {
-      const { conversation } = await conversationClient().createGroup({
-        name: trimmed,
-        memberIds: members.map((member) => member.id),
-        iconAssetId: icon?.assetId ?? "",
-      });
-      if (!conversation) return;
-      putConversation(queryClient, conversation);
-      toast.success(t("group.created"));
-      onDone(conversation.id);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setCreating(false);
-    }
-  };
+  const [error, setError] = useState<string>();
+  // The creator is a member too.
+  const room = capabilities.maxGroupMembers - 1;
+  const form = useAppForm({
+    defaultValues: { name: "", members: [] as common.UserSummary[] },
+    onSubmit: async ({ value, formApi }) => {
+      setError(undefined);
+      try {
+        const { conversation } = await conversationClient().createGroup({
+          name: v.parse(groupNameRule, value.name),
+          memberIds: value.members.map((member) => member.id),
+          iconAssetId: icon?.assetId ?? "",
+        });
+        if (!conversation) return;
+        putConversation(queryClient, conversation);
+        toast.success(t("group.created"));
+        onDone(conversation.id);
+      } catch (refusal) {
+        setError(refuseFields(formApi, refusal, GROUP_FIELD_OF_REASON, "chat"));
+      }
+    },
+  });
 
   return (
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (trimmed && members.length > 0) void create();
-      }}
-    >
-      <div className="flex items-center gap-4">
-        <GroupIconPicker
-          imageUrl={icon?.url}
-          onUploaded={(assetId, url) => setIcon({ assetId, url })}
-        />
-        <TextField
-          className="min-w-0 flex-1"
-          label={t("group.name")}
-          placeholder={t("group.namePlaceholder")}
-          value={name}
-          maxLength={50}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </div>
-      <div>
-        <p className="px-1 pb-2 text-sm font-bold text-ink-soft">
-          {t("group.members", { count: members.length })}
-        </p>
-        <FriendPicker
-          selected={members}
-          onChange={setMembers}
-          limit={capabilities.maxGroupMembers - 1}
-        />
-      </div>
-      <div className="sticky bottom-0 -mx-6 -mb-5 bg-surface px-6 pt-2 pb-5">
-        <Button type="submit" block loading={creating} disabled={!trimmed || members.length === 0}>
-          {t("group.create")}
-        </Button>
-      </div>
-    </form>
+    <form.AppForm>
+      <form.Form className="flex flex-col gap-4">
+        <div className="flex items-center gap-4">
+          <GroupIconPicker
+            imageUrl={icon?.url}
+            onUploaded={(assetId, url) => setIcon({ assetId, url })}
+          />
+          <form.AppField name="name" validators={{ onChange: groupNameRule }}>
+            {(field) => (
+              <field.TextField
+                namespace="chat"
+                className="min-w-0 flex-1"
+                label={t("group.name")}
+                placeholder={t("group.namePlaceholder")}
+                maxLength={GROUP_NAME_MAX}
+              />
+            )}
+          </form.AppField>
+        </div>
+        <form.AppField
+          name="members"
+          validators={{ onChange: groupMembersRule<common.UserSummary>(room) }}
+        >
+          {(field) => (
+            <div>
+              <field.Control>
+                {(members: common.UserSummary[], change) => (
+                  <>
+                    <p className="px-1 pb-2 text-sm font-bold text-ink-soft">
+                      {t("group.members", { count: members.length })}
+                    </p>
+                    <FriendPicker selected={members} onChange={change} limit={room} />
+                  </>
+                )}
+              </field.Control>
+              <field.Errors namespace="chat" />
+            </div>
+          )}
+        </form.AppField>
+        <FormError error={error} />
+        <div className="sticky bottom-0 -mx-6 -mb-5 bg-surface px-6 pt-2 pb-5">
+          <form.SubmitButton block>{t("group.create")}</form.SubmitButton>
+        </div>
+      </form.Form>
+    </form.AppForm>
   );
 }

@@ -164,6 +164,16 @@ pub struct LiveConfig {
     )]
     pub max_open_streams: i64,
 
+    /// Raids a channel takes in an hour at most; more are refused
+    /// (`RAID_LIMIT_REACHED`), whoever sends them.
+    #[arg(
+        id = "live_raids_received_per_hour",
+        long = "live-raids-received-per-hour",
+        env = "TOKULY_LIVE_RAIDS_RECEIVED_PER_HOUR",
+        default_value_t = 3
+    )]
+    pub raids_received_per_hour: i32,
+
     /// How often players report that they are watching, in seconds.
     #[arg(
         id = "live_report_interval_seconds",
@@ -220,6 +230,7 @@ impl Default for LiveConfig {
             recordings_max_age_hours: 48,
             deleted_retention_days: 30,
             max_open_streams: 20,
+            raids_received_per_hour: 3,
             report_interval_seconds: 15,
             announce_batch_size: 500,
             ffmpeg_path: "ffmpeg".to_owned(),
@@ -273,6 +284,7 @@ impl LiveConfig {
         anyhow::ensure!(self.recordings_max_age_hours >= 1, "TOKULY_LIVE_RECORDINGS_MAX_AGE_HOURS must be at least 1");
         anyhow::ensure!(self.deleted_retention_days >= 1, "TOKULY_LIVE_DELETED_RETENTION_DAYS must be at least 1");
         anyhow::ensure!(self.max_open_streams >= 1, "TOKULY_LIVE_MAX_OPEN_STREAMS must be at least 1");
+        anyhow::ensure!(self.raids_received_per_hour >= 1, "TOKULY_LIVE_RAIDS_RECEIVED_PER_HOUR must be at least 1");
         anyhow::ensure!(self.report_interval_seconds >= 5, "TOKULY_LIVE_REPORT_INTERVAL_SECONDS must be at least 5");
         anyhow::ensure!(self.announce_batch_size >= 1, "TOKULY_LIVE_ANNOUNCE_BATCH_SIZE must be at least 1");
         Ok(())
@@ -293,6 +305,7 @@ impl LiveConfig {
         "recordings_max_age_hours",
         "deleted_retention_days",
         "max_open_streams",
+        "raids_received_per_hour",
         "report_interval_seconds",
         "announce_batch_size",
     ];

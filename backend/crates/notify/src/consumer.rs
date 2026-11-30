@@ -25,7 +25,7 @@ use crate::{
     Notify, blocks,
     categories::{self, Category},
     delivery::PushJob,
-    edits::{self, COMMENT_EDITED_TOPIC},
+    edits::{self, COMMENT_EDITED_TOPIC, INTERACTION_EDITED_TOPIC},
     events::{
         BIRTHDATE_GIVEN_TOPIC, BirthdateGiven, FRIEND_PREFS_CHANGED_TOPIC, FriendPrefsChanged, USER_BLOCKED_TOPIC,
         USER_CREATED_TOPIC, USER_DELETED_TOPIC, USER_UNBLOCKED_TOPIC, UserCreated, UserDeleted,
@@ -51,6 +51,7 @@ pub const TOPICS: &[&str] = &[
     USER_UNBLOCKED_TOPIC,
     CONTENT_REMOVED_TOPIC,
     COMMENT_EDITED_TOPIC,
+    INTERACTION_EDITED_TOPIC,
     // `withdraw::RULES`
     "chat.message.deleted",
     "engagement.comment.deleted",
@@ -63,6 +64,7 @@ pub const TOPICS: &[&str] = &[
     "live.stream.deleted",
     "ask.answer.deleted",
     "video.video.unpublished",
+    "federation.interaction.withdrawn",
     // `withdraw::AUDIENCE_RULES`
     "engagement.comment.hidden",
     "notes.note.visibility_changed",
@@ -233,6 +235,7 @@ impl Notify {
             USER_BLOCKED_TOPIC => self.handle_block(&event, true).await,
             USER_UNBLOCKED_TOPIC => self.handle_block(&event, false).await,
             COMMENT_EDITED_TOPIC => self.handle_comment_edited(&event).await,
+            INTERACTION_EDITED_TOPIC => self.handle_interaction_edited(&event).await,
             // What a new account's pushes show starts out by its age.
             USER_CREATED_TOPIC => {
                 let created: UserCreated = event.data()?;
@@ -312,7 +315,7 @@ impl Notify {
             tx.commit().await?;
             return Ok(RequestOutcome::Dropped(DropReason::Blocked));
         }
-        // A comment edited after this was asked for: the new text, or
+        // A comment or post edited after this was asked for: the new text, or
         // nothing for a mention the edit took out.
         let current = edits::current(&mut *tx, &request.kind, request.user_id, &request.data).await?;
         if !current.apply(&mut request.kind, &mut request.title, &mut request.body, &mut request.data) {

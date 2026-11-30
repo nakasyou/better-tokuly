@@ -70,6 +70,8 @@ grow without bound, and anything that only works in the dev server.
 Plain text, under 800 words:
 1. Verdict in one line: merge as is / merge after fixes / needs rework, and why in one sentence.
 2. Findings, most serious first. For each: severity (critical / major / minor), `path:line`, the scenario,
-   how you verified it, and the fix you suggest.
+   how you verified it, and the fix you suggest. A security finding is a fix only if the attack works under
+   realistic preconditions: say who the attacker is, what they need and what they gain; otherwise it is a note
+   (rules.md, 11/30).
 3. What you checked and found sound (so the lead knows where you looked): a short list.
 4. Requests the author made of shared files that you agree or disagree with.

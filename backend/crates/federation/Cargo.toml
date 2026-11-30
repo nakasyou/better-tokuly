@@ -56,6 +56,9 @@ ego-tree.workspace = true
 # tests publish real notes with their real audiences.
 tokuly-notes.workspace = true
 tokuly-social.workspace = true
+# The notification domain, so the tests follow a reply's notification from
+# the inbox of other servers to the inbox here.
+tokuly-notify.workspace = true
 tokuly-proto = { workspace = true, features = ["notes", "social"] }
 tokuly-testkit.workspace = true
 tower.workspace = true

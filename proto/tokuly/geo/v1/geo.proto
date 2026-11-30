@@ -13,9 +13,9 @@ import "tokuly/identity/v1/identity.proto";
 // ───────────────────────────── Live locations ─────────────────────────────
 
 // Every RPC of this package that changes the caller's live state (uploads,
-// StopSharing, SetGhostMode, CheckIn, DeleteHistory) can answer LOCATION_BUSY
-// (unavailable) when another such request of the same account is still
-// being processed: retry.
+// StopSharing, SetGhostMode, CheckIn, DeleteHistory, SetImportShared,
+// UndoImport) can answer LOCATION_BUSY (unavailable) when another such
+// request of the same account is still being processed: retry.
 service LocationService {
   // Uploads one or more samples. Foreground clients normally stream samples
   // over the realtime gateway instead; this RPC is the path for background

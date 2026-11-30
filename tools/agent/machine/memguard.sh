@@ -2,7 +2,8 @@
 # Keeps the machine from running out of memory (which reboots it and kills every agent).
 # When available memory drops below the threshold, the largest compiler process is killed:
 # the build that owned it fails and is simply run again, which is far cheaper than a reboot.
-# Never touches infrastructure, editors or agent processes.
+# Never touches infrastructure, editors or agent processes, nor the Android emulator or the Docker
+# VM (QEMU): every agent shares them, and a killed one fails all their runs at once.
 #   nohup $TOKULY_DEV_HOME/memguard.sh > $TOKULY_DEV_HOME/logs/memguard.log 2>&1 &
 : "${TOKULY_DEV_HOME:=$HOME/tokuly-dev}"
 set -u

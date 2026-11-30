@@ -684,6 +684,40 @@ test("a group is created with friends and renamed", async ({ page, request, me }
   expect(theirs.conversations?.map((conversation) => conversation.name)).toContain("カラオケ部");
 });
 
+test("a group's name and members are checked before it is made or renamed", async ({
+  page,
+  request,
+  me,
+}) => {
+  const aoi = await createAccount(request, "aoi");
+  await befriend(request, me, aoi);
+  await page.goto("/chat");
+
+  await page.getByRole("button", { name: "新しいチャット" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /グループをつくる/ }).click();
+  // One press names everything that is missing.
+  await dialog.getByRole("button", { name: "グループをつくる", exact: true }).click();
+  await expect(dialog.getByText("グループ名は1〜50文字で入力してね")).toBeVisible();
+  await expect(dialog.getByText("メンバーを1人以上えらんでね")).toBeVisible();
+  // Spaces alone are no name.
+  await dialog.getByLabel("グループ名").fill("   ");
+  await expect(dialog.getByText("グループ名は1〜50文字で入力してね")).toBeVisible();
+  await dialog.getByLabel("グループ名").fill("図書委員");
+  await dialog.getByRole("button", { name: "aoi" }).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "グループをつくる", exact: true }).click();
+  await expect(page.getByTestId("conversation-title")).toHaveText("図書委員");
+
+  // A blank new name is refused under the field, and the old one stays.
+  await page.getByRole("button", { name: "図書委員のトーク情報" }).click();
+  await page.getByRole("button", { name: "グループ名を変更" }).click();
+  await page.getByRole("textbox", { name: "グループ名" }).fill(" ");
+  await page.getByRole("textbox", { name: "グループ名" }).press("Enter");
+  await expect(page.getByText("グループ名は1〜50文字で入力してね")).toBeVisible();
+  await expect(page.getByTestId("conversation-title")).toHaveText("図書委員");
+});
+
 test("a message from someone who is not a friend waits as a request until it is accepted", async ({
   page,
   request,

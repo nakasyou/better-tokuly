@@ -47,7 +47,7 @@ use crate::{
     events::{STREAM_ENDED, STREAM_STARTED},
     media_server::MediaPath,
     polls, recordings, search,
-    streams::{self, ARCHIVE_NONE, ARCHIVE_PENDING, Aftermath, StreamRow, stream_columns},
+    streams::{self, ARCHIVE_NONE, ARCHIVE_PENDING, Aftermath, StreamRow, Tx, stream_columns},
 };
 
 /// After this long without an answer from the media server its encoders
@@ -131,6 +131,12 @@ fn locate(spans: &[(Time, Time)], offset_seconds: f64) -> Option<Time> {
     None
 }
 
+/// A stream [`Live::finish_in`] ended, and the polls it closed, for [`Live::after_finish`].
+pub(crate) struct Finished {
+    stream: StreamRow,
+    closed_polls: Vec<polls::PollRow>,
+}
+
 impl Live {
     /// Puts an UPCOMING stream on air. Returns the stream when this call
     /// did it, `None` when it was not upcoming (any more).
@@ -212,9 +218,27 @@ impl Live {
         raid_target: Option<Uuid>,
         actor: Option<Uuid>,
     ) -> AppResult<Option<StreamRow>> {
-        let core = &self.core;
-        let mut tx = core.db.begin().await?;
-        let Some(stream) = streams::lock(&mut tx, stream_id).await? else { return Ok(None) };
+        let mut tx = self.core.db.begin().await?;
+        let Some(finished) = self.finish_in(&mut tx, stream_id, reason, raid_target, actor).await? else {
+            return Ok(None);
+        };
+        tx.commit().await?;
+        Ok(Some(self.after_finish(finished).await))
+    }
+
+    /// The part of [`Self::finish_stream`] that is written, in the caller's
+    /// transaction (a raid ends its stream in the one that holds the target
+    /// channel's lock, `raids::hold`). Once it is committed, hand the result
+    /// to [`Self::after_finish`]. `None` when the stream was over already.
+    pub(crate) async fn finish_in(
+        &self,
+        tx: &mut Tx<'_>,
+        stream_id: Uuid,
+        reason: EndReason,
+        raid_target: Option<Uuid>,
+        actor: Option<Uuid>,
+    ) -> AppResult<Option<Finished>> {
+        let Some(stream) = streams::lock(tx, stream_id).await? else { return Ok(None) };
         if stream.is_ended() {
             return Ok(None);
         }
@@ -229,20 +253,25 @@ impl Live {
         .bind(reason as i32)
         .bind(if archive { ARCHIVE_PENDING } else { ARCHIVE_NONE })
         .bind(raid_target)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         sqlx::query("UPDATE live_ingest_sessions SET ended_at = now() WHERE stream_id = $1 AND ended_at IS NULL")
             .bind(stream.id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
-        let closed_polls = polls::close_open_in(&mut tx, stream.id).await?;
-        let ended = streams::lock(&mut tx, stream_id).await?.ok_or_else(streams::not_found)?;
-        core_events::emit(&mut *tx, STREAM_ENDED, actor, &ended.event()).await?;
+        let closed_polls = polls::close_open_in(tx, stream.id).await?;
+        let ended = streams::lock(tx, stream_id).await?.ok_or_else(streams::not_found)?;
+        core_events::emit(&mut **tx, STREAM_ENDED, actor, &ended.event()).await?;
         // An ended stream is not searchable: this only removes its document.
-        search::sync_stream(&mut tx, &ended, None).await?;
-        tx.commit().await?;
+        search::sync_stream(tx, &ended, None).await?;
+        Ok(Some(Finished { stream: ended, closed_polls }))
+    }
 
-        if let Err(error) = audience::clear(core, ended.id).await {
+    /// What follows a committed [`Self::finish_in`]: the audience is cleared,
+    /// the closed polls and the end are pushed, the encoder is sent away.
+    pub(crate) async fn after_finish(&self, finished: Finished) -> StreamRow {
+        let Finished { stream: ended, closed_polls } = finished;
+        if let Err(error) = audience::clear(&self.core, ended.id).await {
             tracing::warn!(stream_id = %ended.id, %error, "could not clear the audience of an ended stream");
         }
         for poll in closed_polls {
@@ -258,7 +287,7 @@ impl Live {
             let kicked = ended.clone();
             tokio::spawn(async move { live.kick_quietly(&kicked).await });
         }
-        Ok(Some(ended))
+        ended
     }
 
     /// Notes that a stream's encoder connected; with `auto_start` an

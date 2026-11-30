@@ -17,6 +17,7 @@ import { Heart, MessageCircle, Music, Share2, Volume2, VolumeX } from "lucide-re
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
 import { Avatar } from "#/components/avatar";
 import { useEngagement, useLike } from "#/features/engagement/data";
@@ -66,6 +67,13 @@ function Action({
 }
 
 /**
+ * Where a label at the top of a slide starts, below the safe area: under the
+ * shorts tab's top bar (its 40 px glass buttons, 4 px from the safe area)
+ * with a gap of 8, so it never sits on the bar's buttons.
+ */
+const BELOW_TOP_BAR = 52;
+
+/**
  * One short of a swipe feed. The one on screen plays (looping, with the
  * feed's sound setting) and the next one loads ahead; the others show their
  * cover. A double tap likes; every stay is measured and reported.
@@ -87,6 +95,7 @@ export function ShortSlide({
   const { t } = useTranslation("shorts");
   const live = load === "playing" || load === "preloading";
   const cover = mediaUrl(imageUrl(short.cover, 400));
+  const insets = useSafeAreaInsets();
   return (
     <View testID={`short-slide-${index}`} style={{ height }} className="bg-black">
       {live ? (
@@ -98,7 +107,8 @@ export function ShortSlide({
       {entry.repeat && (
         <Text
           testID="short-repeat"
-          className="absolute top-14 left-4 rounded-full bg-black/40 px-3 py-1 text-xs font-black text-white"
+          style={{ top: insets.top + BELOW_TOP_BAR }}
+          className="absolute left-4 rounded-full bg-black/40 px-3 py-1 text-xs font-black text-white"
         >
           {t("reason.repeat")}
         </Text>

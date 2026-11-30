@@ -85,4 +85,32 @@ describe("ShortSlide", () => {
       }),
     ]);
   });
+
+  it("puts the 'again' label below the top bar's buttons, whatever the status bar takes", async () => {
+    jest.mocked(api).mockReturnValue(account().object as never);
+    const view = await render(
+      <SafeAreaProvider
+        initialMetrics={{
+          frame: { x: 0, y: 0, width: 320, height: 640 },
+          // An Android status bar.
+          insets: { top: 24, left: 0, right: 0, bottom: 0 },
+        }}
+      >
+        <QueryClientProvider client={testQueryClient()}>
+          <ShortSlide
+            entry={{ ...entry, repeat: true }}
+            index={0}
+            height={640}
+            load="cover"
+            source={shorts.PlaybackSource.FOR_YOU}
+          />
+        </QueryClientProvider>
+      </SafeAreaProvider>,
+    );
+    const label = view.getByTestId("short-repeat");
+    expect(label).toHaveTextContent("もう一度");
+    // The bar's 40 px buttons end 24 + 4 + 40 = 68 px from the top.
+    expect(label).toHaveStyle({ top: 24 + 52 });
+    await view.unmount();
+  });
 });

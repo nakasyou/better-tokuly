@@ -27,11 +27,12 @@ on:
       - .github/actions/ios-simulator-app/**
       - .github/actions/ghcr-cache/**
 
-# A newer push replaces the run of the same branch, on main too: only the newest commit's
-# result matters before a release (docs/agents/rules.md), and the runners stay free.
+# On main a run that started is let finish, and of the pushes waiting behind it only the newest
+# runs next (as in ci.yml): cancelled by every merge, no iOS run on main finished for hours (#1021).
+# A manual run on another branch is replaced by a newer one.
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

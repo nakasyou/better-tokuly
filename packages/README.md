@@ -6,6 +6,7 @@ Code that every Tokuly app (web, mobile, desktop) runs the same way.
 | ------------------ | ------------------------------------------------------------------------------------- |
 | `@tokuly/api`      | the generated API (Protobuf + Connect RPC), the session and its token refresh, errors |
 | `@tokuly/realtime` | the realtime connection (WebTransport, WebSocket fallback) and its frames             |
+| `@tokuly/webrtc`   | WebRTC against the media server (WHIP, WHEP) and the capture a broadcast starts from; web and studio only |
 | `@tokuly/i18n`     | the strings of the areas every app has (ja first, en), the language rules             |
 | `@tokuly/core`     | app logic without UI or platform: one entry point per area                            |
 | `@tokuly/miniapp`  | the mini-app bridge: its messages (`/protocol`) and the SDK mini apps run (`docs/miniapps.md`) |

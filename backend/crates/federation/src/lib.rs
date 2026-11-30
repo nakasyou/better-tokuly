@@ -52,6 +52,7 @@ mod cleanup;
 pub mod config;
 pub mod delivery;
 pub mod documents;
+pub mod events;
 mod following;
 pub mod html;
 mod http;

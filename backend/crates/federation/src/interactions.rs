@@ -23,7 +23,14 @@ use tokuly_core::{
 };
 use tokuly_proto::common::SubjectType;
 
-use crate::{Federation, html, inbox::Answer, instances::covering_hosts, remote::RemoteActor};
+use crate::{
+    Federation,
+    events::{INTERACTION_EDITED, INTERACTION_WITHDRAWN, InteractionEdited, InteractionWithdrawn},
+    html,
+    inbox::Answer,
+    instances::covering_hosts,
+    remote::RemoteActor,
+};
 
 /// Accounts here one post may mention and be heard by.
 pub(crate) const MAX_MENTIONS: usize = 5;
@@ -68,6 +75,15 @@ pub(crate) struct Incoming<'a> {
     /// Its content warning (a reply or mention), when it has one: a
     /// notification quotes that instead (empty: a warning without words).
     pub warning: Option<&'a str>,
+    /// The version of its post (`updated`), when it has been edited.
+    pub edited_at: Option<Time>,
+}
+
+/// What the notifications of a reply or mention quote of its post.
+pub(crate) struct Quoted<'a> {
+    pub text: &'a str,
+    pub warning: Option<&'a str>,
+    pub edited_at: Option<Time>,
 }
 
 impl Federation {
@@ -134,9 +150,9 @@ impl Federation {
         .fetch_optional(&mut *tx)
         .await?;
         // A repeat (or a second like of the same note) is no new interaction and uses no cap.
-        if stored.is_none() {
+        let Some(interaction_id) = stored else {
             return ignored;
-        }
+        };
         if let Some(cap) = self.over_post_cap(&signer.uri).await? {
             tx.rollback().await?;
             self.dropped(&signer.uri, cap);
@@ -146,7 +162,7 @@ impl Federation {
             self.recount(&mut tx, &[note_id]).await?;
         }
         if announce {
-            outbound::notify(&mut *tx, &notice(signer, &incoming, user_id)).await?;
+            outbound::notify(&mut *tx, &notice(signer, &incoming, user_id, interaction_id)).await?;
         }
         tx.commit().await?;
         Ok((StatusCode::ACCEPTED, "taken"))
@@ -167,19 +183,54 @@ impl Federation {
 
     async fn withdraw_interactions(&self, signer: &RemoteActor, id: &str, kinds: &[&str]) -> AppResult<Answer> {
         let mut tx = self.core.db.begin().await?;
-        let notes: Vec<Option<Uuid>> = sqlx::query_scalar(
+        let removed: Vec<Removed> = sqlx::query_as(
             "DELETE FROM federation_interactions WHERE actor_uri = $1 AND activity_id = $2 AND kind = ANY($3)
-             RETURNING note_id",
+             RETURNING id, kind, user_id, note_id",
         )
         .bind(&signer.uri)
         .bind(id)
         .bind(kinds)
         .fetch_all(&mut *tx)
         .await?;
-        let removed = !notes.is_empty();
-        self.recount(&mut tx, &notes.into_iter().flatten().collect::<Vec<_>>()).await?;
+        let answer = if removed.is_empty() { "ignored" } else { "withdrawn" };
+        self.removed(&mut tx, removed).await?;
         tx.commit().await?;
-        Ok((StatusCode::ACCEPTED, if removed { "withdrawn" } else { "ignored" }))
+        Ok((StatusCode::ACCEPTED, answer))
+    }
+
+    /// Interactions that went: the notes' counts are put right, and the
+    /// notifications of replies and mentions withdrawn (those of likes and
+    /// boosts quote nothing).
+    async fn removed(&self, tx: &mut PgConnection, removed: Vec<Removed>) -> AppResult<()> {
+        for gone in removed.iter().filter(|gone| gone.kind == "reply" || gone.kind == "mention") {
+            let payload = InteractionWithdrawn { interaction_id: gone.id, user_id: gone.user_id };
+            tokuly_core::events::emit(&mut *tx, INTERACTION_WITHDRAWN, None, &payload).await?;
+        }
+        self.recount(tx, &removed.into_iter().filter_map(|gone| gone.note_id).collect::<Vec<_>>()).await
+    }
+
+    /// A reply or mention's post was edited by its author (`Update`, still
+    /// public): its notifications quote it as it reads now. Never a new
+    /// interaction or notification; which version wins is the notification
+    /// domain's to decide, by `edited_at`.
+    pub(crate) async fn post_edited(&self, signer: &RemoteActor, uri: &str, post: Quoted<'_>) -> AppResult<()> {
+        let mut tx = self.core.db.begin().await?;
+        let told: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT id, user_id FROM federation_interactions
+             WHERE actor_uri = $1 AND activity_id = $2 AND kind IN ('reply', 'mention')",
+        )
+        .bind(&signer.uri)
+        .bind(uri)
+        .fetch_all(&mut *tx)
+        .await?;
+        let body = preview(post.text, post.warning);
+        let edited_at = post.edited_at.unwrap_or_else(now);
+        for (interaction_id, user_id) in told {
+            let payload = InteractionEdited { interaction_id, user_id, body: body.clone(), edited_at };
+            tokuly_core::events::emit(&mut *tx, INTERACTION_EDITED, None, &payload).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Hands the notes domain this domain's counts of `note_ids` as they are now.
@@ -204,24 +255,39 @@ impl Federation {
     /// The account elsewhere is gone, or its server suspended: its
     /// interactions go and the notes' counts are put right.
     pub(crate) async fn forget_interactions(&self, tx: &mut PgConnection, actor_uris: &[String]) -> AppResult<()> {
-        let notes: Vec<Option<Uuid>> =
-            sqlx::query_scalar("DELETE FROM federation_interactions WHERE actor_uri = ANY($1) RETURNING note_id")
-                .bind(actor_uris)
-                .fetch_all(&mut *tx)
-                .await?;
-        self.recount(tx, &notes.into_iter().flatten().collect::<Vec<_>>()).await
+        let removed: Vec<Removed> = sqlx::query_as(
+            "DELETE FROM federation_interactions WHERE actor_uri = ANY($1) RETURNING id, kind, user_id, note_id",
+        )
+        .bind(actor_uris)
+        .fetch_all(&mut *tx)
+        .await?;
+        self.removed(tx, removed).await
     }
 }
 
-/// The notification of an interaction for `user_id`.
-fn notice(actor: &RemoteActor, incoming: &Incoming<'_>, user_id: Uuid) -> NotificationRequest {
-    let name = if actor.display_name.is_empty() { actor.address() } else { actor.display_name.clone() };
-    // Behind a warning, the warning is quoted, never what it covers.
-    let quoted = match incoming.warning {
+/// An interaction that went.
+#[derive(sqlx::FromRow)]
+struct Removed {
+    id: Uuid,
+    kind: String,
+    user_id: Uuid,
+    note_id: Option<Uuid>,
+}
+
+/// What the notification of a reply or mention quotes: behind a warning,
+/// the warning, never what it covers.
+fn preview(text: &str, warning: Option<&str>) -> Localized {
+    match warning {
         Some("") => Localized::new("注意書きのついた投稿", "A post with a content warning"),
         Some(line) => Localized::same(format!("⚠️ {}", html::excerpt(line, EXCERPT_CHARS))),
-        None => Localized::same(html::excerpt(incoming.text, EXCERPT_CHARS)),
-    };
+        None => Localized::same(html::excerpt(text, EXCERPT_CHARS)),
+    }
+}
+
+/// The notification of interaction `interaction_id` for `user_id`.
+fn notice(actor: &RemoteActor, incoming: &Incoming<'_>, user_id: Uuid, interaction_id: Uuid) -> NotificationRequest {
+    let name = if actor.display_name.is_empty() { actor.address() } else { actor.display_name.clone() };
+    let quoted = preview(incoming.text, incoming.warning);
     let address = actor.address();
     let (kind, title, body) = match incoming.kind {
         Kind::Like => (
@@ -251,8 +317,14 @@ fn notice(actor: &RemoteActor, incoming: &Incoming<'_>, user_id: Uuid) -> Notifi
         (Kind::Like | Kind::Announce, Some(note_id)) => format!("/notes/{note_id}"),
         _ => format!("/fediverse/{address}"),
     };
-    let mut request = NotificationRequest::new(user_id, kind, title, body, path)
-        .data(serde_json::json!({ "actor_url": actor.uri, "address": address, "url": incoming.url }));
+    let mut data = serde_json::json!({ "actor_url": actor.uri, "address": address, "url": incoming.url });
+    // A reply or mention names the interaction and the version of the post
+    // it quotes, so that a Delete or Update there can withdraw or rewrite it.
+    if matches!(incoming.kind, Kind::Reply | Kind::Mention) {
+        data["interaction_id"] = serde_json::json!(interaction_id);
+        data["edited_at"] = serde_json::json!(incoming.edited_at);
+    }
+    let mut request = NotificationRequest::new(user_id, kind, title, body, path).data(data);
     if let Some(note_id) = incoming.note_id {
         request = request.subject(SubjectType::SUBJECT_TYPE_NOTE, note_id);
         // Likes and boosts of one note gather into one notification.

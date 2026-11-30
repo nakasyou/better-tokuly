@@ -60,6 +60,8 @@ mod history;
 mod history_svc;
 mod hooks;
 pub mod import;
+mod import_svc;
+mod imports;
 mod location_svc;
 pub mod math;
 pub mod odometer;
@@ -72,6 +74,7 @@ mod safety;
 mod shares;
 mod state;
 pub mod suggest;
+mod trail;
 mod trips;
 pub mod visibility;
 mod visits;
@@ -143,8 +146,8 @@ impl Geo {
     /// Registers this domain's RPC services on the Connect router.
     pub fn register(&self, router: connectrpc::Router) -> connectrpc::Router {
         use tokuly_proto::geo::{
-            FootprintServiceExt, HistoryServiceExt, LocationServiceExt, PlaceServiceExt, SafetyServiceExt,
-            TripServiceExt,
+            FootprintServiceExt, HistoryServiceExt, ImportServiceExt, LocationServiceExt, PlaceServiceExt,
+            SafetyServiceExt, TripServiceExt,
         };
         let me = Arc::new(self.clone());
         let router = LocationServiceExt::register(me.clone(), router);
@@ -152,6 +155,7 @@ impl Geo {
         let router = HistoryServiceExt::register(me.clone(), router);
         let router = FootprintServiceExt::register(me.clone(), router);
         let router = TripServiceExt::register(me.clone(), router);
+        let router = ImportServiceExt::register(me.clone(), router);
         SafetyServiceExt::register(me, router)
     }
 }

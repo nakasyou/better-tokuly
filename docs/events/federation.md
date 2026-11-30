@@ -27,12 +27,19 @@ posts of accounts elsewhere that people here follow go out through
 
 ## Events emitted
 
-None.
+In the transaction of the change (`tokuly_federation::events`).
+
+| Topic | Payload | When |
+|---|---|---|
+| `federation.interaction.withdrawn` | `{ interaction_id, user_id }` | a reply or mention from elsewhere no longer counts: its post was deleted or narrowed there, or its account or server is gone |
+| `federation.interaction.edited` | `{ interaction_id, user_id, body, edited_at }` | the post of a reply or mention was edited there and is still public: `body` is what its notifications quote now, `edited_at` the post's `updated` (never later than its arrival) |
 
 ## Notification kinds
 
 Through `outbound::notify`, in the notes category, subject the note
-(`SUBJECT_TYPE_NOTE`) where there is one; `data = { actor_url, address, url }`.
+(`SUBJECT_TYPE_NOTE`) where there is one; `data = { actor_url, address, url }`,
+and for a reply or mention also `interaction_id` (what the events above
+name) and `edited_at` (the post's `updated`, `null` if never edited).
 
 | Kind | To | When |
 |---|---|---|

@@ -3,7 +3,7 @@
 Crate `tokuly-geo`, migration `0300_geo.sql`, ClickHouse table
 `backend/clickhouse/0300_geo.sql` (`geo_points`), API `tokuly.geo.v1`
 (`LocationService`, `PlaceService`, `HistoryService`, `FootprintService`,
-`TripService`, `SafetyService`, realtime `GeoEvent`).
+`TripService`, `SafetyService`, `ImportService`, realtime `GeoEvent`).
 
 ## How a location sample travels
 
@@ -178,6 +178,46 @@ Known limits (accepted for now):
   also at the frozen pin, where a phone that merely stopped reporting would
   still be buzzable for ten minutes.
 
+## Imported history
+
+`ImportService` reads an export from before Tokuly: Google Takeout, a Google
+Maps Timeline export or GPX (`tokuly_geo::import`, parsers only). The upload
+(`ASSET_PURPOSE_LOCATION_IMPORT`) is held while the `geo.import` job reads
+it, and deleted once the import has ended.
+
+- **Footprints.** Track points go through the live footprint rule (`trail`):
+  - fine fixes only;
+  - jumps leave nothing;
+  - the same bridging between close fixes.
+
+  The cells go to `geo_import_cells`, with their parents. `first_at` is the
+  export's time, even when it is older than the account.
+- **Who sees them.** The owner's `GetCells` and `GetStats` add the cells of
+  unshared imports. Everyone else reads `geo_cells`, where only a shared
+  import's resolution-9 cells are copied, tagged with `import_id` and
+  `uncovered_at` = now, so a frozen viewer never gets them.
+- **Live wins.** A cell reached live loses its `import_id`. Unsharing or
+  undoing an import removes only the cells still tagged with it, and
+  rebuilds the totals.
+- **Nothing is announced.** No activity entry (so no feed card or quest XP),
+  no new-region notification, no realtime progress. The owner alone gets
+  `geo.import_completed`.
+- **Suggestions.** Visits and named waypoints become
+  `geo_import_suggestions`, keyed by place ID (else their resolution-11
+  cell). `ListPlaceSuggestions` lists the offered ones. `CreatePlace`
+  (`suggestion_id`) and `DismissPlaceSuggestion` retire one: only the
+  owner's, and anyone else's is `SUGGESTION_NOT_FOUND`. A retired one is
+  not offered again.
+- **Limits.** Per import:
+  - 50 M points, 2 M new cells, 500,000 visits and 2,000 suggestions
+    (`IMPORT_TOO_LARGE`);
+  - the parser's limits for archives, strings and GPX size.
+
+  One import queued or reading per account, at most 5 a day. One left
+  queued or reading for 6 h is failed when the next one starts.
+- **History.** `DeleteHistory` with footprints deletes the imported cells
+  first reached in its range too.
+
 ## Events emitted
 
 | Topic | Payload | When |
@@ -260,6 +300,7 @@ All through `tokuly_core::outbound::notify`; the actor is the other person.
 | `geo.checkin_tagged` | friends tagged in a check-in who see the precise pin | |
 | `geo.checkin` | other friends who see the precise pin (at most 200) | Collapsed per user. Not sent under ghost mode. |
 | `geo.new_region` | the user themselves (no actor) | First time in a country or first-level subdivision, except the ones the account starts in. Collapsed per region. |
+| `geo.import_completed` | the user themselves (no actor) | An import was read: what it added. `data = { import_id }`. |
 | `geo.trip_started` | friends a trip was explicitly shared with, as far as they may see it (see "Trips" above) | Not sent for trips shared with all friends. |
 | `geo.trip_arrived` | the friends who may see the trip | Only when `notify_on_arrival` was set. Written in the transaction that ends the trip: exactly once. |
 | `geo.place_alert_set` | subject | A one-time alert about them is active. |
@@ -288,7 +329,7 @@ that wants none of it runs the location pipeline in one worker process.
 
 ## Background work
 
-No job-queue jobs. `Geo::spawn_workers` starts:
+One job-queue job, `geo.import` (`Geo::run_import`, `TOKULY_GEO_IMPORT_CONCURRENCY` at a time per worker process, 3 attempts): reads an import (see "Imported history"). `Geo::spawn_workers` also starts:
 
 | Worker | Schedule | What it does |
 |---|---|---|
@@ -340,6 +381,7 @@ deletion 20/h.
 | `TOKULY_GEO_SOS_MAX_HOURS` | `24` | An unresolved SOS ends by itself after this long. |
 | `TOKULY_GEO_MAX_CELLS` | `20000` | Cells per `GetCells` response. |
 | `TOKULY_GEO_PIPELINE_LANES` | `16` | Parallel lanes of the location consumer per worker process. |
+| `TOKULY_GEO_IMPORT_CONCURRENCY` | `1` | Imports one worker process reads at once. One import takes up to a few hundred MB of memory (a GPX file is parsed whole: at most 16 MB of file, under 300 MB). |
 
 Infrastructure assumptions: PostGIS (already created by `0001_core.sql`) for
 regions and place search; ClickHouse for raw history with lightweight

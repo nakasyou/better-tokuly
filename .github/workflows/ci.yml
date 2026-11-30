@@ -12,11 +12,13 @@ on:
   push:
     branches: [main]
 
-# A newer push replaces the run of the same branch, on main too: only the newest commit's
-# result matters before a release (docs/agents/rules.md), and the runners stay free.
+# A newer push replaces the run of a pull request's branch. On main a run that started is let
+# finish, and of the pushes waiting behind it only the newest runs next: main always reaches a
+# finished run to tell whether it is green (a release needs one, docs/agents/process.md), and
+# the runners still never queue more than one run behind the merges.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read # check out the source
@@ -52,9 +54,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A push is compared with the commit before it. On main nearly every run is cancelled by the
-      # next merge (see `concurrency`), and what a cancelled run did not check, the next one would
-      # not check either: a push is compared with the last commit whose run finished instead.
+      # A push is compared with the commit before it. On main the pushes queued behind a running
+      # run are replaced by the newest (see `concurrency`), and what a replaced run did not check,
+      # the next one would not check either: a push is compared with the last commit whose run
+      # finished instead.
       - name: Last commit whose run finished
         id: base
         if: github.event_name == 'push'

@@ -85,6 +85,7 @@ CREATE TABLE live_streams (
     -- When the archive entered its current state (stuck jobs are requeued).
     archive_changed_at timestamptz,
 
+    -- The stream this one's audience was sent to (it ended in a raid).
     raid_target_id     uuid,
     -- The `live.started` announcement was queued (once per stream).
     announced_at       timestamptz,
@@ -117,6 +118,8 @@ CREATE INDEX live_streams_archive_video ON live_streams (archive_video_id) WHERE
 CREATE INDEX live_streams_archive_asset ON live_streams (archive_asset_id) WHERE archive_asset_id IS NOT NULL;
 CREATE INDEX live_streams_thumbnail_asset ON live_streams (thumbnail_asset_id) WHERE thumbnail_asset_id IS NOT NULL;
 CREATE INDEX live_streams_deleted ON live_streams (deleted_at) WHERE deleted_at IS NOT NULL;
+-- The raids a stream took (counted against the hourly limit of its channel).
+CREATE INDEX live_streams_raids ON live_streams (raid_target_id, ended_at) WHERE raid_target_id IS NOT NULL;
 
 -- `updated_at` means "the page changed": counters and encoder state do not touch it.
 CREATE TRIGGER live_streams_updated_at
@@ -211,6 +214,8 @@ CREATE TABLE live_channel_settings (
     owner_id     uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     -- Lower-cased; a message containing one is refused.
     banned_words text[]      NOT NULL DEFAULT '{}',
+    -- tokuly.live.v1.RaidPolicy: whose raids the channel takes (1 everyone, 2 friends, 3 nobody).
+    raid_policy  integer     NOT NULL DEFAULT 1 CHECK (raid_policy BETWEEN 1 AND 3),
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
 

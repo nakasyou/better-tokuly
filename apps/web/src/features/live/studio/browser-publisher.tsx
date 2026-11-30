@@ -1,3 +1,15 @@
+import {
+  type CaptureProblem,
+  type CaptureSource,
+  canPublish,
+  captureProblem,
+  DEFAULT_DEVICE,
+  deviceOptions,
+  type MediaSession,
+  MediaSessionError,
+  openCapture,
+  publishOverWhip,
+} from "@tokuly/webrtc";
 import { Camera, Mic, MicOff, MonitorUp, Radio, Square, VideoOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -8,14 +20,8 @@ import { cn } from "#/lib/cn";
 import { errorMessage } from "#/lib/errors";
 import { useTranslation } from "#/lib/use-translation";
 import { streamClient } from "../api";
-import { type MediaSession, MediaSessionError, publishOverWhip } from "../player/webrtc";
 
-type Source = "camera" | "screen";
 type Phase = "idle" | "connecting" | "publishing";
-/** Why there is no picture; translated where it is shown, so the capture never depends on `t`. */
-type MediaError = "" | "publish.denied" | "publish.noDevice" | "publish.captureFailed";
-
-const DEFAULT_DEVICE = "default";
 
 /**
  * Going live straight from the browser: pick the camera or a screen, pick
@@ -32,12 +38,13 @@ export function BrowserPublisher({
 }) {
   const { t } = useTranslation("live");
   const preview = useRef<HTMLVideoElement>(null);
-  const [source, setSource] = useState<Source>("camera");
+  const [source, setSource] = useState<CaptureSource>("camera");
   const [cameraId, setCameraId] = useState(DEFAULT_DEVICE);
   const [microphoneId, setMicrophoneId] = useState(DEFAULT_DEVICE);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [media, setMedia] = useState<MediaStream | null>(null);
-  const [mediaError, setMediaError] = useState<MediaError>("");
+  // Why there is no picture; translated where it is shown, so the capture never depends on `t`.
+  const [mediaError, setMediaError] = useState<CaptureProblem | "">("");
   const [micMuted, setMicMuted] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const session = useRef<MediaSession | null>(null);
@@ -47,10 +54,7 @@ export function BrowserPublisher({
     notify.current = onPublishingChange;
   });
 
-  const supported =
-    typeof navigator !== "undefined" &&
-    Boolean(navigator.mediaDevices?.getUserMedia) &&
-    typeof RTCPeerConnection !== "undefined";
+  const supported = canPublish();
 
   // The capture follows the chosen source and devices, and nothing else: opening it again
   // stops the tracks a running broadcast sends. A screen is asked for with a tap (the
@@ -61,29 +65,7 @@ export function BrowserPublisher({
     if (source === "screen" && screenAsked === 0) return;
     let cancelled = false;
     let opened: MediaStream | null = null;
-    const audio = microphoneId === DEFAULT_DEVICE ? true : { deviceId: { exact: microphoneId } };
-    const open = async () => {
-      if (source === "camera")
-        return navigator.mediaDevices.getUserMedia({
-          video:
-            cameraId === DEFAULT_DEVICE
-              ? { width: { ideal: 1280 }, height: { ideal: 720 } }
-              : { deviceId: { exact: cameraId }, width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio,
-        });
-      // The screen's picture (and its sound when the browser offers it) with the microphone on top.
-      const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      if (screen.getAudioTracks().length === 0) {
-        try {
-          const voice = await navigator.mediaDevices.getUserMedia({ audio });
-          for (const track of voice.getAudioTracks()) screen.addTrack(track);
-        } catch {
-          // No microphone: the screen goes out silent.
-        }
-      }
-      return screen;
-    };
-    open()
+    openCapture(source, cameraId, microphoneId)
       .then(async (stream) => {
         if (cancelled) {
           for (const track of stream.getTracks()) track.stop();
@@ -98,14 +80,7 @@ export function BrowserPublisher({
       .catch((error: unknown) => {
         if (cancelled) return;
         setMedia(null);
-        const name = error instanceof DOMException ? error.name : "";
-        setMediaError(
-          name === "NotAllowedError"
-            ? "publish.denied"
-            : name === "NotFoundError" || name === "OverconstrainedError"
-              ? "publish.noDevice"
-              : "publish.captureFailed",
-        );
+        setMediaError(captureProblem(error));
         if (source === "screen") setScreenAsked(0);
       });
     return () => {
@@ -189,15 +164,8 @@ export function BrowserPublisher({
       </p>
     );
 
-  const options = (kind: MediaDeviceKind, fallback: string) => [
-    { value: DEFAULT_DEVICE, label: fallback },
-    ...devices
-      .filter((device) => device.kind === kind && device.deviceId && device.deviceId !== "default")
-      .map((device, index) => ({
-        value: device.deviceId,
-        label: device.label || `${fallback} ${index + 1}`,
-      })),
-  ];
+  const options = (kind: MediaDeviceKind, fallback: string) =>
+    deviceOptions(devices, kind, fallback);
   const busy = phase !== "idle";
 
   return (
@@ -237,7 +205,9 @@ export function BrowserPublisher({
             ) : (
               <div className="flex max-w-xs flex-col items-center gap-2">
                 <VideoOff className="size-8" />
-                <p className="text-sm font-bold">{t(mediaError || "publish.opening")}</p>
+                <p className="text-sm font-bold">
+                  {t(mediaError ? `publish.${mediaError}` : "publish.opening")}
+                </p>
                 {source === "screen" && (
                   <Button
                     variant="secondary"

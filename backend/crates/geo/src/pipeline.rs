@@ -37,6 +37,7 @@ use crate::{
     math::{self, Point},
     odometer::MAX_SPEED_MPS,
     state::{LiveState, Pushed, UserLock},
+    trail::{self, FINE_ACCURACY_M, Step},
     visibility,
 };
 
@@ -50,8 +51,6 @@ const MIN_SPACING_MS: i64 = 1000;
 const RENEW_EVERY: usize = 50;
 /// Positions less certain than this are not positions.
 const MAX_ACCURACY_M: f64 = 10_000.0;
-/// Only fixes at least this good feed stays, distance and footprints.
-const FINE_ACCURACY_M: f64 = 100.0;
 /// A coarse fix (cell tower, Wi-Fi) within this long of a good one is ignored
 /// as a position: it would only make the pin jump.
 const COARSE_AFTER_MS: i64 = 3 * 60 * 1000;
@@ -59,10 +58,6 @@ const COARSE_AFTER_MS: i64 = 3 * 60 * 1000;
 const AREA_REFRESH_M: f64 = 250.0;
 /// Pending distance is stored after this much sample time.
 const ODOMETER_EVERY_MS: i64 = 60_000;
-/// Footprints between two samples are filled in when the samples are at most this far apart.
-const BRIDGE_MS: i64 = 5 * 60 * 1000;
-const BRIDGE_M: f64 = 5_000.0;
-const BRIDGE_CELLS: usize = 64;
 /// Samples older than this are history, not the present: no alerts, trips or gatherings.
 const LIVE_WINDOW_MS: i64 = 5 * 60 * 1000;
 /// Proximity to friends is checked at most this often (sample time).
@@ -448,31 +443,17 @@ impl Geo {
         effects: &mut Effects,
     ) -> AppResult<()> {
         let Some(cell) = math::cell_at(position.0, position.1, math::CELL_RESOLUTION) else { return Ok(()) };
-        // The fix this one continues from: the previous good one, if it is
-        // recent and itself left a footprint. After a rejected jump it did
-        // not, so the next fix starts over instead of drawing a line of
-        // cells from wherever the last footprint was.
-        let connected = previous.filter(|(_, from_ms)| at_ms - from_ms <= BRIDGE_MS && *from_ms == state.footprint_ms);
-        let last = state.recent_cells.last().copied();
-        if last == Some(math::cell_to_db(cell)) {
-            state.footprint_ms = at_ms;
-            return Ok(());
-        }
-        // A position jump (GPS glitch, spoofing) leaves no footprint.
-        if let Some((from, from_ms)) = previous.filter(|(_, from_ms)| at_ms - from_ms <= BRIDGE_MS) {
-            let seconds = ((at_ms - from_ms) as f64 / 1000.0).max(1.0);
-            if math::distance(from, position) / seconds > MAX_SPEED_MPS {
+        let last = state.recent_cells.last().copied().and_then(math::cell_from_db);
+        let mut path = match trail::step(cell, position, at_ms, last, previous, state.footprint_ms) {
+            Step::Same => {
+                state.footprint_ms = at_ms;
                 return Ok(());
             }
-        }
+            Step::Jump => return Ok(()),
+            Step::Cells(path) => path,
+        };
         state.footprint_ms = at_ms;
         state.region = self.regions_at(position.0, position.1).await?;
-        let mut path = match (last.and_then(math::cell_from_db), connected) {
-            (Some(from_cell), Some((from, _))) if math::distance(from, position) <= BRIDGE_M => {
-                math::cells_between(from_cell, cell, BRIDGE_CELLS)
-            }
-            _ => vec![cell],
-        };
         // Cells seen moments ago are known: no need to ask the database.
         path.retain(|cell| state.remember_cell(math::cell_to_db(*cell)));
         if path.is_empty() {

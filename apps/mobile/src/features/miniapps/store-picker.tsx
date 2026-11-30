@@ -3,18 +3,10 @@ import { miniAppQueries } from "@tokuly/core/miniapps";
 import { Search } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  FlatList,
-  Modal,
-  Pressable,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FlatList, Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useDebounce } from "use-debounce";
 import { Spinner } from "#/components/page";
+import { Sheet } from "#/components/sheet";
 import { useTheme } from "#/lib/theme";
 import { type dev, miniAppClient } from "./api";
 import { AppIcon } from "./parts";
@@ -35,7 +27,6 @@ export function MiniAppPicker({
 }) {
   const { t } = useTranslation("mobile");
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const [text, setText] = useState("");
   const [query] = useDebounce(text.trim(), 300);
@@ -57,13 +48,8 @@ export function MiniAppPicker({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityRole="none" className="flex-1 bg-black/40" onPress={onClose} />
-      <View
-        testID="mini-app-picker"
-        className="gap-3 rounded-t-3xl bg-surface px-4 pt-4"
-        style={{ height: Math.round(height * 0.6), paddingBottom: insets.bottom }}
-      >
+    <Sheet visible={visible} onClose={onClose} testID="mini-app-picker">
+      <View className="flex-shrink gap-3 px-2 pt-1" style={{ height: Math.round(height * 0.6) }}>
         <Text className="text-lg font-black text-ink">{t("miniApps.store.title")}</Text>
         <Text className="text-sm text-ink-soft">{t("miniApps.store.lead")}</Text>
         <View className="h-11 flex-row items-center gap-2 rounded-full bg-surface-2 px-4">
@@ -120,6 +106,6 @@ export function MiniAppPicker({
           />
         )}
       </View>
-    </Modal>
+    </Sheet>
   );
 }

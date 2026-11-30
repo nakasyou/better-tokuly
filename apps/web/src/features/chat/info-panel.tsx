@@ -1,7 +1,9 @@
+import { useStore } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { chat, type common } from "@tokuly/api";
 import { isGroup, isMuted, manages, peerOf } from "@tokuly/core/chat";
+import { GROUP_NAME_MAX, groupMembersRule, groupNameRule } from "@tokuly/core/chat/rules";
 import {
   Check,
   Crown,
@@ -20,11 +22,13 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import * as v from "valibot";
 import { Avatar } from "#/components/ui/avatar";
 import { Button } from "#/components/ui/button";
 import { Chip } from "#/components/ui/card";
 import { ConfirmDialog } from "#/components/ui/confirm";
 import { Dialog } from "#/components/ui/dialog";
+import { refuseFields, useAppForm } from "#/components/ui/form";
 import { LoadMore } from "#/components/ui/load-more";
 import { Menu, type MenuAction } from "#/components/ui/menu";
 import { Skeleton } from "#/components/ui/page";
@@ -161,6 +165,9 @@ function Shortcut({ icon, label, onClick }: { icon: ReactNode; label: string; on
   );
 }
 
+/** Which field a refusal of the server belongs under. */
+const RENAME_FIELD_OF_REASON = { GROUP_NAME_INVALID: "name" } as const;
+
 /** A group's icon and name; owner and admins can change both. */
 function GroupIdentity() {
   const { t } = useTranslation("chat");
@@ -168,22 +175,35 @@ function GroupIdentity() {
   const { conversation, me } = useConversationContext();
   const canEdit = manages(conversation.viewer?.role);
   const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(conversation.name);
   const [saving, setSaving] = useState(false);
 
-  const update = async (change: { name?: string; iconAssetId?: string }) => {
+  const update = (change: { name?: string; iconAssetId?: string }) =>
+    putAnswer(queryClient, conversation.id, () =>
+      conversationClient().updateGroup({ conversationId: conversation.id, ...change }),
+    );
+  const changeIcon = async (iconAssetId: string) => {
     setSaving(true);
     try {
-      await putAnswer(queryClient, conversation.id, () =>
-        conversationClient().updateGroup({ conversationId: conversation.id, ...change }),
-      );
-      setRenaming(false);
+      await update({ iconAssetId });
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {
       setSaving(false);
     }
   };
+  // The name by `@tokuly/core/chat/rules`; a refusal of it lands under it.
+  const rename = useAppForm({
+    defaultValues: { name: conversation.name },
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        await update({ name: v.parse(groupNameRule, value.name) });
+        setRenaming(false);
+      } catch (refusal) {
+        const error = refuseFields(formApi, refusal, RENAME_FIELD_OF_REASON, "chat");
+        if (error) toast.error(error);
+      }
+    },
+  });
 
   return (
     <div className="flex flex-col items-center gap-2 text-center">
@@ -191,38 +211,34 @@ function GroupIdentity() {
         <GroupIconPicker
           imageUrl={conversation.icon?.url}
           disabled={saving}
-          onUploaded={(assetId) => void update({ iconAssetId: assetId })}
+          onUploaded={(assetId) => void changeIcon(assetId)}
         />
       ) : (
         <ConversationAvatar conversation={conversation} myId={me.id} size="xl" />
       )}
       {renaming ? (
-        <form
-          className="flex w-full items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (name.trim()) void update({ name: name.trim() });
-          }}
-        >
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={50}
-            aria-label={t("group.name")}
-            // biome-ignore lint/a11y/noAutofocus: the field appears because the person asked to rename.
-            autoFocus
-            className="h-11 min-w-0 flex-1 rounded-control border-2 border-line bg-surface px-3 text-center font-bold outline-none focus:border-brand"
-          />
-          <Button
-            type="submit"
-            size="icon-sm"
-            aria-label={t("actions.save")}
-            loading={saving}
-            disabled={!name.trim()}
-          >
-            {!saving && <Check className="size-4" />}
-          </Button>
-        </form>
+        <rename.AppForm>
+          <rename.Form className="flex w-full items-start gap-2 text-left">
+            <rename.AppField name="name" validators={{ onChange: groupNameRule }}>
+              {(field) => (
+                <field.TextField
+                  namespace="chat"
+                  className="min-w-0 flex-1"
+                  aria-label={t("group.name")}
+                  maxLength={GROUP_NAME_MAX}
+                  // The field appears because the person asked to rename.
+                  autoFocus
+                />
+              )}
+            </rename.AppField>
+            <rename.SubmitButton
+              size="icon-sm"
+              className="mt-1.5 shrink-0"
+              aria-label={t("actions.save")}
+              icon={<Check className="size-4" />}
+            />
+          </rename.Form>
+        </rename.AppForm>
       ) : (
         <p className="flex max-w-full items-center gap-1.5 text-xl font-black">
           <span className="truncate">{titleOf(conversation, me.id)}</span>
@@ -231,7 +247,7 @@ function GroupIdentity() {
               type="button"
               aria-label={t("group.rename")}
               onClick={() => {
-                setName(conversation.name);
+                rename.reset({ name: conversation.name });
                 setRenaming(true);
               }}
               className="grid size-8 shrink-0 place-items-center rounded-full text-ink-soft hover:bg-surface-2"
@@ -248,7 +264,7 @@ function GroupIdentity() {
         <button
           type="button"
           disabled={saving}
-          onClick={() => void update({ iconAssetId: "" })}
+          onClick={() => void changeIcon("")}
           className="text-xs font-bold text-ink-soft underline"
         >
           {t("group.removeIcon")}
@@ -462,6 +478,9 @@ function Members() {
   );
 }
 
+/** Which field a refusal of the server belongs under. */
+const ADD_FIELD_OF_REASON = { NO_MEMBERS: "users", TOO_MANY_MEMBERS: "users" } as const;
+
 function AddMembersDialog({
   open,
   onOpenChange,
@@ -476,48 +495,66 @@ function AddMembersDialog({
   const { t } = useTranslation("chat");
   const queryClient = useQueryClient();
   const { conversation, capabilities } = useConversationContext();
-  const [chosen, setChosen] = useState<common.UserSummary[]>([]);
-  const [adding, setAdding] = useState(false);
-
-  const add = async () => {
-    setAdding(true);
-    try {
-      const response = await putAnswer(queryClient, conversation.id, () =>
-        conversationClient().addMembers({
-          conversationId: conversation.id,
-          userIds: chosen.map((user) => user.id),
-        }),
-      );
-      toast.success(t("toast.membersAdded", { count: response.added.length }));
-      setChosen([]);
-      onAdded();
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setAdding(false);
-    }
-  };
+  const room = capabilities.maxGroupMembers - conversation.memberCount;
+  const form = useAppForm({
+    defaultValues: { users: [] as common.UserSummary[] },
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        const response = await putAnswer(queryClient, conversation.id, () =>
+          conversationClient().addMembers({
+            conversationId: conversation.id,
+            userIds: value.users.map((user) => user.id),
+          }),
+        );
+        toast.success(t("toast.membersAdded", { count: response.added.length }));
+        formApi.reset();
+        onAdded();
+        onOpenChange(false);
+      } catch (refusal) {
+        const error = refuseFields(formApi, refusal, ADD_FIELD_OF_REASON, "chat");
+        if (error) toast.error(error);
+      }
+    },
+  });
+  const count = useStore(form.store, (state) => state.values.users.length);
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={t("members.addTitle")}
-      description={t("members.addLead")}
-      className="sm:h-[min(40rem,calc(100dvh-4rem))]"
-      footer={
-        <Button onClick={add} loading={adding} disabled={chosen.length === 0}>
-          {t("members.addConfirm", { count: chosen.length })}
-        </Button>
-      }
-    >
-      <FriendPicker
-        selected={chosen}
-        onChange={setChosen}
-        excludeIds={memberIds}
-        limit={capabilities.maxGroupMembers - conversation.memberCount}
-      />
-    </Dialog>
+    <form.AppForm>
+      <Dialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title={t("members.addTitle")}
+        description={t("members.addLead")}
+        className="sm:h-[min(40rem,calc(100dvh-4rem))]"
+        footer={
+          <form.SubmitButton form="chat-add-members-form">
+            {t("members.addConfirm", { count })}
+          </form.SubmitButton>
+        }
+      >
+        <form.Form id="chat-add-members-form">
+          <form.AppField
+            name="users"
+            validators={{ onChange: groupMembersRule<common.UserSummary>(room) }}
+          >
+            {(field) => (
+              <>
+                <field.Control>
+                  {(users: common.UserSummary[], change) => (
+                    <FriendPicker
+                      selected={users}
+                      onChange={change}
+                      excludeIds={memberIds}
+                      limit={room}
+                    />
+                  )}
+                </field.Control>
+                <field.Errors namespace="chat" />
+              </>
+            )}
+          </form.AppField>
+        </form.Form>
+      </Dialog>
+    </form.AppForm>
   );
 }

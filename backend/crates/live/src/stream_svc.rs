@@ -15,7 +15,7 @@ use crate::{
     access::{self, Viewer, in_feed, listed, public_stream},
     audience::{self, ViewerKey},
     chat::{self, NewMessage},
-    gifts, polls,
+    gifts, polls, raids,
     streams::{self, StreamEdit, StreamRow, stream_columns},
 };
 
@@ -803,17 +803,29 @@ impl LiveStreamService for Live {
                 .ok_or_else(|| AppError::not_found("RAID_TARGET_NOT_FOUND", "the stream to raid was not found"))?;
             ensure!(target.channel_id != stream.channel_id, invalid, "RAID_SELF", "a channel cannot raid itself");
             ensure!(target.is_live(), precondition, "RAID_TARGET_NOT_LIVE", "the stream to raid is not on air");
+            raids::check_policy(core, target.channel_id, target.owner_id, user_id).await?;
             core.cache.rate_limit(&format!("live-raid:{user_id}"), 5, Duration::from_secs(3600)).await?;
-
             let viewers = stream.viewer_count;
             let raiders = channels::summaries(core, &[stream.channel_id]).await?.remove(&stream.channel_id);
             let target_summary = streams::summary(core, &target).await?;
+
+            // Raids into one channel one at a time, from the count until this one is on record.
+            // Nothing in between takes another connection: raids waiting for the lock hold theirs.
+            let mut hold = raids::hold(core, target.channel_id).await?;
+            raids::check_count(&mut hold, target.channel_id, self.cfg.raids_received_per_hour).await?;
             // Ending the stream is what makes a raid happen once: of two
             // requests at the same moment only one ends it, and only that
-            // one tells the audience and the target.
-            let ended_now =
-                self.finish_stream(stream.id, EndReason::END_REASON_RAID, Some(target.id), Some(user_id)).await?;
-            ensure!(ended_now.is_some(), precondition, "STREAM_NOT_LIVE", "only a stream on air can raid");
+            // one tells the audience and the target. It is ended in the
+            // transaction that holds the target channel's lock, so one
+            // connection does both and the next raid into the channel,
+            // waiting for the lock, counts this one.
+            let finished = self
+                .finish_in(&mut hold, stream.id, EndReason::END_REASON_RAID, Some(target.id), Some(user_id))
+                .await?;
+            let finished =
+                finished.ok_or_else(|| AppError::precondition("STREAM_NOT_LIVE", "only a stream on air can raid"))?;
+            hold.commit().await?;
+            self.after_finish(finished).await;
             let raid = Raid {
                 stream_id: stream.id.to_string(),
                 target: Some(target_summary.clone()).into(),
@@ -871,5 +883,48 @@ impl LiveStreamService for Live {
             })
         })
         .await
+    }
+
+    async fn get_raid_settings(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, GetRaidSettingsRequest>,
+    ) -> ServiceResult<GetRaidSettingsResponse> {
+        handle(async {
+            let user_id = ctx.user_id()?;
+            let channel = channels::require_owned_ref(&self.core, user_id, request.channel_id).await?;
+            let policy = raids::policy(&self.core, channel.id).await?;
+            ok(GetRaidSettingsResponse { settings: Some(self.raid_settings(policy)).into(), ..Default::default() })
+        })
+        .await
+    }
+
+    async fn set_raid_settings(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, SetRaidSettingsRequest>,
+    ) -> ServiceResult<SetRaidSettingsResponse> {
+        handle(async {
+            let core = &self.core;
+            let user_id = ctx.user_id()?;
+            let channel = channels::require_owned_ref(core, user_id, request.channel_id).await?;
+            // The request's rules leave a known policy other than UNSPECIFIED.
+            let policy = request.accept_from.as_known().unwrap_or(RaidPolicy::RAID_POLICY_EVERYONE);
+            core.cache.rate_limit(&format!("live-raid-settings:{user_id}"), 30, Duration::from_secs(60)).await?;
+            raids::set_policy(core, channel.id, channel.owner_id, policy).await?;
+            ok(SetRaidSettingsResponse { settings: Some(self.raid_settings(policy)).into(), ..Default::default() })
+        })
+        .await
+    }
+}
+
+impl Live {
+    /// A channel's raid settings as clients read them.
+    fn raid_settings(&self, policy: RaidPolicy) -> RaidSettings {
+        RaidSettings {
+            accept_from: policy.into(),
+            max_per_hour: self.cfg.raids_received_per_hour,
+            ..Default::default()
+        }
     }
 }

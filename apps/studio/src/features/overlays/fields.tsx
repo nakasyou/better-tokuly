@@ -47,16 +47,23 @@ export function SelectInput({
   value,
   options,
   onChange,
+  disabled,
 }: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange(value: string): void;
+  disabled?: boolean;
 }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm font-bold">
       {label}
-      <select className={CONTROL} value={value} onChange={(event) => onChange(event.target.value)}>
+      <select
+        className={`${CONTROL} disabled:opacity-50`}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}

@@ -117,6 +117,15 @@ pub struct GeoConfig {
         default_value_t = 16
     )]
     pub pipeline_lanes: usize,
+
+    /// Imports one worker process reads at once (each may take a few hundred MB of memory).
+    #[arg(
+        id = "geo_import_concurrency",
+        long = "geo-import-concurrency",
+        env = "TOKULY_GEO_IMPORT_CONCURRENCY",
+        default_value_t = 1
+    )]
+    pub import_concurrency: usize,
 }
 
 impl Default for GeoConfig {
@@ -138,6 +147,7 @@ impl Default for GeoConfig {
             sos_max_hours: 24,
             max_cells: 20_000,
             pipeline_lanes: 16,
+            import_concurrency: 1,
         }
     }
 }
@@ -166,6 +176,7 @@ impl GeoConfig {
             anyhow::ensure!(value > 0, "{name} must be positive");
         }
         anyhow::ensure!(self.pipeline_lanes > 0, "TOKULY_GEO_PIPELINE_LANES must be positive");
+        anyhow::ensure!(self.import_concurrency > 0, "TOKULY_GEO_IMPORT_CONCURRENCY must be positive");
         for (name, url) in [
             ("TOKULY_GEOCODER_URL", &self.geocoder_url),
             ("TOKULY_ROUTING_URL", &self.routing_url),
@@ -200,6 +211,7 @@ impl GeoConfig {
         "sos_max_hours",
         "max_cells",
         "pipeline_lanes",
+        "import_concurrency",
     ];
 }
 
@@ -213,6 +225,7 @@ mod tests {
         assert!(GeoConfig { stay_radius_meters: 0.0, ..Default::default() }.validate().is_err());
         assert!(GeoConfig { gathering_seconds: 0, ..Default::default() }.validate().is_err());
         assert!(GeoConfig { pipeline_lanes: 0, ..Default::default() }.validate().is_err());
+        assert!(GeoConfig { import_concurrency: 0, ..Default::default() }.validate().is_err());
         assert!(GeoConfig { routing_url: "valhalla:8002".into(), ..Default::default() }.validate().is_err());
         assert!(GeoConfig { routing_url: "http://valhalla:8002".into(), ..Default::default() }.validate().is_ok());
     }

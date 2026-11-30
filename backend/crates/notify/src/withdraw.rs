@@ -76,6 +76,10 @@ pub const RULES: &[Rule] = &[
     Rule { kinds: &["ask.answered"], hidden_except: Some("owner_id"), ..gone("ask.answer.deleted", "question_id") },
     // Back to draft: only the owner can see it.
     Rule { hidden_except: Some("owner_id"), ..gone("video.video.unpublished", "video_id") },
+    // A reply or mention from another server whose post was deleted there,
+    // or narrowed to an audience nobody here is known to be in: only its
+    // own notifications go, not the others about the note it answered.
+    gone("federation.interaction.withdrawn", "interaction_id"),
 ];
 
 /// How an event that changes who may see content withdraws notifications.

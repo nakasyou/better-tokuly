@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Stands in for adb and maestro (setup-android.sh puts it in their place, the real program
+# next to it as `<name>.real`), so that every agent's installs and Maestro runs take the
+# emulator's lock, however they are called: PATH from `android.sh env` or the SDK's absolute
+# path. What changes the device for everyone waits for the lock, as `android.sh use` does:
+#   adb install / install-multiple / install-multi-package / uninstall,
+#   adb shell pm … / shell cmd package …, adb emu kill / reboot,
+#   adb root / unroot / kill-server (they drop every agent's connection); maestro test / record.
+# Anything else (adb devices, shell getprop, reverse, logcat, maestro --version) runs at once.
+# Inside `android.sh use` (or a call already holding it) the lock is held: TOKULY_EMULATOR_LOCK=held.
+set -euo pipefail
+self=$(readlink -f "$0")
+real="$self.real"
+[ -x "$real" ] || { echo "emulator-lock: $real is missing; run tools/agent/machine/setup-android.sh" >&2; exit 127; }
+
+# Whether this call changes what is installed or running on the device.
+changes_device() {
+  case "${self##*/}" in
+    maestro)
+      # Anywhere: global options take values (`maestro --device emulator-5554 test flow.yaml`).
+      for arg in "$@"; do
+        case "$arg" in test | record) return 0 ;; esac
+      done
+      return 1 ;;
+    adb)
+      while [ $# -gt 0 ]; do # adb's global options come before the command
+        case "$1" in
+          -s | -t | -H | -P | -L) shift 2 ;;
+          -*) shift ;;
+          *) break ;;
+        esac
+      done
+      case "${1:-}" in
+        install | install-multiple | install-multi-package | uninstall) return 0 ;;
+        reboot | root | unroot | kill-server) return 0 ;;
+        emu) [ "${2:-}" = kill ] ;;
+        shell)
+          shift
+          while [ "${1:-}" = "-t" ] || [ "${1:-}" = "-T" ] || [ "${1:-}" = "-x" ] || [ "${1:-}" = "-n" ]; do shift; done
+          # `adb shell pm clear x` and `adb shell "pm clear x"` alike.
+          read -r first second _ <<<"$*"
+          [ "${first:-}" = pm ] || { [ "${first:-}" = cmd ] && [ "${second:-}" = package ]; } ;;
+        *) return 1 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+
+lock=${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/run/emulator.lock
+mkdir -p "${lock%/*}"
+
+# Inside `android.sh use` the lock is held: `use` says so (TOKULY_EMULATOR_LOCK=held) and hands
+# its locked descriptor of the lock file down (every version of android.sh does; an older one
+# nested inside sees the lock as its own). /proc/locks cannot tell: it names the file by another
+# inode than `stat` sees here. The real program gets no such descriptor: an adb server it starts
+# outlives the call and would keep the emulator locked.
+inherited=()
+target=$(readlink -f "$lock")
+for fd in "/proc/$$/fd"/*; do
+  [ "$(readlink -f "$fd" 2>/dev/null)" = "$target" ] && inherited+=("${fd##*/}")
+done
+for fd in "${inherited[@]}"; do eval "exec $fd>&-"; done
+
+if [ "${TOKULY_EMULATOR_LOCK:-}" = held ] || [ ${#inherited[@]} -gt 0 ]; then
+  # What it starts (Maestro's JVM, which closes inherited descriptors, starting adb) is inside too.
+  export TOKULY_EMULATOR_LOCK=held
+  exec "$real" "$@"
+fi
+changes_device "$@" || exec "$real" "$@"
+exec 9>"$lock"
+flock -n 9 || { echo "emulator in use by another agent (android.sh use); waiting…" >&2; flock 9; }
+export TOKULY_EMULATOR_LOCK=held
+# Maestro holds the lock itself, for exactly as long as its JVM runs: a `timeout` or Ctrl+C that
+# stops it frees the lock, never earlier (a JVM hands no descriptor to what it starts).
+[ "${self##*/}" = maestro ] && exec "$real" "$@"
+# adb runs without it, the lock staying with this shell: an adb server it starts (which outlives
+# the call) does not keep the emulator locked.
+status=0
+"$real" "$@" 9>&- || status=$?
+exit "$status"

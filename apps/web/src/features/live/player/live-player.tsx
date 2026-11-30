@@ -1,5 +1,6 @@
 import type { live } from "@tokuly/api";
 import { durationClock } from "@tokuly/core/format";
+import { type MediaSession, watchOverWhep } from "@tokuly/webrtc";
 import type Hls from "hls.js";
 import {
   Maximize,
@@ -17,7 +18,6 @@ import { Spinner } from "#/components/ui/spinner";
 import { cn } from "#/lib/cn";
 import { loadHls } from "#/lib/hls";
 import { useTranslation } from "#/lib/use-translation";
-import { type MediaSession, watchOverWhep } from "./webrtc";
 
 /** What other code can ask of a mounted live player. */
 export interface LivePlayerHandle {

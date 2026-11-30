@@ -17,6 +17,7 @@ import { useStudioRoom } from "../chat/room";
 import { PollsPanel } from "../polls/polls-panel";
 import { EditStreamDialog } from "./edit-dialog";
 import { IngestPanel } from "./ingest-panel";
+import { PublishPanel } from "./publish-panel";
 import { useStream } from "./queries";
 import { RaidDialog } from "./raid-dialog";
 import { ReportPanel } from "./report-panel";
@@ -73,12 +74,7 @@ function Room({ stream }: { stream: live.Stream }) {
           </header>
           <StatsBar stream={stream} />
           {!ended && <Controls stream={stream} />}
-          {!ended && (
-            <section className="rounded-card bg-surface p-4">
-              <h2 className="mb-3 font-black">{t("stream.ingest")}</h2>
-              <IngestPanel streamId={summary.id} />
-            </section>
-          )}
+          {!ended && <Broadcast streamId={summary.id} />}
           {/* A stream called off before it went on air has nothing to report. */}
           {ended && summary.startedAt && <ReportPanel streamId={summary.id} />}
           <PollsPanel stream={stream} />
@@ -183,5 +179,54 @@ function Controls({ stream }: { stream: live.Stream }) {
       />
       <RaidDialog streamId={streamId} open={raiding} onClose={() => setRaiding(false)} />
     </div>
+  );
+}
+
+/**
+ * How the stream gets its picture: from this app (camera or screen, WHIP),
+ * or from OBS or another encoder with the stream key. Switching while the
+ * app is sending is refused: the broadcast would just stop.
+ */
+function Broadcast({ streamId }: { streamId: string }) {
+  const { t } = useTranslation("studio");
+  const [method, setMethod] = useState<"app" | "encoder">("encoder");
+  const [publishing, setPublishing] = useState(false);
+  const methods = [
+    { value: "app", label: t("publish.app") },
+    { value: "encoder", label: t("live:control.method.encoder") },
+  ] as const;
+  return (
+    <section className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="broadcast">
+      <header>
+        <h2 className="font-black">{t("live:control.methodTitle")}</h2>
+        <p className="mt-1 text-sm text-ink-soft">{t("publish.methodLead")}</p>
+      </header>
+      <fieldset className="flex gap-2" aria-label={t("live:control.methodTitle")}>
+        {methods.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={method === option.value}
+            onClick={() => {
+              if (publishing) return void toast.message(t("live:publish.stopFirst"));
+              setMethod(option.value);
+            }}
+            className={cn(
+              "h-9 rounded-full border-2 px-3.5 text-sm font-black",
+              method === option.value
+                ? "border-ink bg-sun text-[#17122b]"
+                : "border-line text-ink-soft hover:text-ink",
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </fieldset>
+      {method === "app" ? (
+        <PublishPanel streamId={streamId} onPublishingChange={setPublishing} />
+      ) : (
+        <IngestPanel streamId={streamId} />
+      )}
+    </section>
   );
 }

@@ -51,9 +51,9 @@ export interface Stub {
 
 /**
  * A local server speaking OpenAI's Chat Completions protocol, like LM Studio
- * on the operator's network. `answer` gets the system prompt and the user
- * turn and returns the JSON object to answer with; `schemas: false` refuses
- * `response_format` like a server without schema support.
+ * on the operator's network. `answer` gets the text of the system prompt and
+ * of the user turn and returns the JSON object to answer with; `schemas:
+ * false` refuses `response_format` like a server without schema support.
  */
 export async function startStub(
   answer: (system: string, prompt: string) => Record<string, unknown>,
@@ -74,10 +74,11 @@ export async function startStub(
         outgoing.end(JSON.stringify({ error: "response_format is not supported" }));
         return;
       }
-      const messages = body.messages as { content: string }[];
-      const content = JSON.stringify(
-        answer(messages[0]?.content ?? "", messages[1]?.content ?? ""),
-      );
+      // A content is a string or text parts, as OpenAI's protocol allows (the server sends parts).
+      const messages = (body.messages ?? []) as { role: string; content: unknown }[];
+      const system = messages.find((m) => m.role === "system" || m.role === "developer");
+      const user = messages.find((m) => m.role === "user");
+      const content = JSON.stringify(answer(textOf(system?.content), textOf(user?.content)));
       outgoing.end(
         JSON.stringify({
           choices: [

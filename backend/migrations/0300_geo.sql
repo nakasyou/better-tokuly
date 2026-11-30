@@ -250,11 +250,99 @@ CREATE TABLE geo_cells (
     -- Regions containing the cell center (resolution 9 only; '' = none).
     country_id text             NOT NULL DEFAULT '',
     admin1_id  text             NOT NULL DEFAULT '',
+    -- A cell a shared import brought in (resolution 9 only), until the user
+    -- is there live: unsharing or undoing the import removes it again.
+    import_id  uuid,
     PRIMARY KEY (user_id, res, cell)
 );
 
 CREATE INDEX geo_cells_first ON geo_cells (user_id, first_at) WHERE res = 9;
 CREATE INDEX geo_cells_uncovered ON geo_cells (user_id, uncovered_at) WHERE res = 9;
+CREATE INDEX geo_cells_import ON geo_cells (import_id) WHERE import_id IS NOT NULL;
+
+-- Location history brought in from elsewhere (tokuly.geo.v1.ImportService).
+CREATE TABLE geo_imports (
+    id               uuid PRIMARY KEY DEFAULT uuidv7(),
+    user_id          uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- The upload (media); deleted once read, so not a foreign key.
+    asset_id         uuid        NOT NULL,
+    file_name        text        NOT NULL DEFAULT '',
+    -- The upload's checksum: the same file again is the same import.
+    sha256           text        NOT NULL DEFAULT '',
+    -- tokuly.geo.v1.ImportStatus.
+    status           smallint    NOT NULL DEFAULT 1,
+    -- tokuly.geo.v1.ImportFormat values found.
+    formats          smallint[]  NOT NULL DEFAULT '{}',
+    -- Its cells follow the footprints audience; otherwise only the user sees them.
+    shared           boolean     NOT NULL DEFAULT false,
+    bytes_read       bigint      NOT NULL DEFAULT 0,
+    bytes_total      bigint      NOT NULL DEFAULT 0,
+    points_read      bigint      NOT NULL DEFAULT 0,
+    points_used      bigint      NOT NULL DEFAULT 0,
+    new_cell_count   bigint      NOT NULL DEFAULT 0,
+    new_country_count integer    NOT NULL DEFAULT 0,
+    new_admin1_count integer     NOT NULL DEFAULT 0,
+    suggestion_count integer     NOT NULL DEFAULT 0,
+    oldest_at        timestamptz,
+    newest_at        timestamptz,
+    error            text        NOT NULL DEFAULT '',
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    started_at       timestamptz,
+    finished_at      timestamptz
+);
+
+CREATE INDEX geo_imports_user ON geo_imports (user_id, created_at DESC);
+-- One import of a user is queued or being read at a time.
+CREATE UNIQUE INDEX geo_imports_running ON geo_imports (user_id) WHERE status IN (1, 2);
+
+-- The cells of an import, shared or not, with their parents: the owner's
+-- scratch map shows them, and undoing the import knows what it added. Only
+-- a shared import's resolution-9 cells are copied to `geo_cells`, which is
+-- all anyone else reads.
+CREATE TABLE geo_import_cells (
+    import_id  uuid             NOT NULL REFERENCES geo_imports (id) ON DELETE CASCADE,
+    user_id    uuid             NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    res        smallint         NOT NULL CHECK (res IN (5, 7, 9)),
+    cell       bigint           NOT NULL,
+    lat        double precision NOT NULL,
+    lng        double precision NOT NULL,
+    -- When the export says the user was first there.
+    first_at   timestamptz      NOT NULL,
+    -- Resolution 9 only: regions and area, for the owner's totals.
+    country_id text             NOT NULL DEFAULT '',
+    admin1_id  text             NOT NULL DEFAULT '',
+    km2        double precision NOT NULL DEFAULT 0,
+    PRIMARY KEY (import_id, res, cell)
+);
+
+CREATE INDEX geo_import_cells_user ON geo_import_cells (user_id, res, cell);
+CREATE INDEX geo_import_cells_viewport ON geo_import_cells (user_id, res, lat);
+CREATE INDEX geo_import_cells_first ON geo_import_cells (user_id, first_at) WHERE res = 9;
+
+-- Places an import suggests (its visits and named waypoints), until the user
+-- confirms one (CreatePlace) or dismisses it.
+CREATE TABLE geo_import_suggestions (
+    id            uuid PRIMARY KEY DEFAULT uuidv7(),
+    user_id       uuid             NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- The import that first suggested it.
+    import_id     uuid             NOT NULL REFERENCES geo_imports (id) ON DELETE CASCADE,
+    -- The same place across imports: Google's place ID, else `cell:<H3 res 11>`.
+    key           text             NOT NULL,
+    lat           double precision NOT NULL,
+    lng           double precision NOT NULL,
+    name          text             NOT NULL DEFAULT '',
+    address       text             NOT NULL DEFAULT '',
+    -- tokuly.geo.v1.PlaceLabel.
+    label         smallint         NOT NULL DEFAULT 0,
+    visit_count   integer          NOT NULL DEFAULT 0,
+    total_seconds bigint           NOT NULL DEFAULT 0,
+    -- 0 offered, 1 confirmed (a place was made), 2 dismissed.
+    state         smallint         NOT NULL DEFAULT 0,
+    created_at    timestamptz      NOT NULL DEFAULT now(),
+    UNIQUE (user_id, key)
+);
+
+CREATE INDEX geo_import_suggestions_import ON geo_import_suggestions (import_id);
 
 -- Explored cells per user and region.
 CREATE TABLE geo_region_stats (

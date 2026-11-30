@@ -13,6 +13,12 @@ import { type DeckLayout, EMPTY_LAYOUT, parseLayout } from "./layout";
  * other's changes.
  */
 const KEY_PREFIX = "tokuly.deck.";
+/**
+ * Set while a change made here may not be with the account yet (see
+ * `./background.tsx`): written at once, so a reload or a closed tab right
+ * after a change keeps it, and the account's older copy does not replace it.
+ */
+const UNSAVED_PREFIX = "tokuly.deck-unsaved.";
 
 const layouts = new Map<string, DeckLayout>();
 const listeners = new Set<() => void>();
@@ -66,13 +72,33 @@ function keep(userId: string, layout: DeckLayout): void {
   notify();
 }
 
-/** Applies `change` to the account's layout and keeps the result. */
+/** Applies `change` to the account's layout and keeps the result, as not saved to the account yet. */
 export function changeDeck(userId: string, change: (layout: DeckLayout) => DeckLayout): void {
   const current = layoutOf(userId);
   const next = change(current);
   if (next === current) return;
   keep(userId, next);
+  markUnsaved(userId, true);
   for (const listener of changeListeners) listener(userId, next);
+}
+
+/** Whether a change made in this browser may not be with the account yet. */
+export function deckUnsaved(userId: string): boolean {
+  try {
+    return window.localStorage.getItem(UNSAVED_PREFIX + userId) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Marks the layout kept here as (not) saved to the account. */
+export function markUnsaved(userId: string, unsaved: boolean): void {
+  try {
+    if (unsaved) window.localStorage.setItem(UNSAVED_PREFIX + userId, "1");
+    else window.localStorage.removeItem(UNSAVED_PREFIX + userId);
+  } catch {
+    // Storage that is full or blocked keeps no layout either.
+  }
 }
 
 /** Calls `listener` with every change made in this tab (not those taken over with `adoptDeck`). */
@@ -81,10 +107,14 @@ export function onDeckChanged(listener: (userId: string, layout: DeckLayout) => 
   return () => changeListeners.delete(listener);
 }
 
-/** Takes over the layout the account has (made on another computer). */
-export function adoptDeck(userId: string, layout: DeckLayout): void {
-  if (JSON.stringify(layout) === JSON.stringify(layoutOf(userId))) return;
+/**
+ * Takes over the layout the account has (made on another computer, or what
+ * the account kept of a change it refused). Whether it was another one.
+ */
+export function adoptDeck(userId: string, layout: DeckLayout): boolean {
+  if (JSON.stringify(layout) === JSON.stringify(layoutOf(userId))) return false;
   keep(userId, layout);
+  return true;
 }
 
 /** The account's layout as this browser holds it: `undefined` if it never had one here. */

@@ -55,5 +55,12 @@ Binding for every agent. Newer lines win over older ones. Dates are 2026.
 
 - The CI runs on GitHub-hosted runners only (public repo: no self-hosted runners); GHCR may be used freely;
   jobs stay isolated per runner (11/26).
-- A prepaid Anthropic API key may be used up for the strongest model on reviews-with-fixes, design and
-  architecture work; it is never stored in the repository (11/26).
+- No model costlier than Opus 5.5 at effort medium, for the lead, every agent and every review; no effort
+  high, no Fable, no Mythos (11/30, replaces the prepaid key's "strongest model" of 11/26; the key is never
+  stored in the repository).
+- 3 to 5 agents at once, reviewers included; more fought over memory, disk and the emulator (11/30).
+  Lower the count by not handing out the next item, never by cancelling work in flight.
+- Security: fix an attack only if it works under realistic preconditions; the finding names the attacker
+  (any signed-in user, a remote server, an uploader…), what they need and what they gain. Anything less is a
+  note, not a fix or a follow-up issue; hardening against attacks that cannot happen is technical debt and
+  may be removed (11/30).

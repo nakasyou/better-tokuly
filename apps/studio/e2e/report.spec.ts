@@ -27,6 +27,6 @@ test("a streamer reads how an ended stream went", async ({ page, request }) => {
   await expect(report).toContainText("配信のふりかえり");
   await expect(report.getByTestId("report-chat")).toContainText("1");
   await expect(report.getByTestId("report-peak")).toBeVisible();
-  // The encoder's settings are gone with the stream.
-  await expect(page.getByText("配信ソフトの設定")).toHaveCount(0);
+  // How to broadcast (the app or an encoder) is gone with the stream.
+  await expect(page.getByTestId("broadcast")).toHaveCount(0);
 });

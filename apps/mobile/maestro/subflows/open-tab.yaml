@@ -1,0 +1,13 @@
+appId: app.tokuly.mobile
+name: Open a tab
+---
+# TAB is the tab's id (`tab-<name>`). Right after signing in, a tab sometimes does not
+# take a press that reaches the app (#358, open): the tab is tapped until it is the one
+# shown. CI's logcat says how far each tap got (`[touch-log]`).
+- tapOn: { id: "${TAB}" }
+- repeat:
+    while:
+      notVisible: { id: "${TAB}", selected: true }
+    times: 3
+    commands:
+      - tapOn: { id: "${TAB}" }

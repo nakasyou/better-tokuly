@@ -42,11 +42,13 @@ export function Sheet(props: SheetProps) {
 interface SheetProps {
   visible: boolean;
   onClose(): void;
+  /** False while the person may not close it (an answer is on its way): no drag, back or tap outside. */
+  dismissible?: boolean;
   testID?: string;
   children: ReactNode;
 }
 
-function SheetBody({ visible, onClose, testID, children }: SheetProps) {
+function SheetBody({ visible, onClose, dismissible = true, testID, children }: SheetProps) {
   const theme = useTheme();
   const { height } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
@@ -56,7 +58,7 @@ function SheetBody({ visible, onClose, testID, children }: SheetProps) {
   return (
     <BottomSheet
       index={visible ? 0 : -1}
-      enablePanDownToClose
+      enablePanDownToClose={dismissible}
       onClose={() => shown.current && onClose()}
       backgroundStyle={{ backgroundColor: theme.colors.surface }}
     >

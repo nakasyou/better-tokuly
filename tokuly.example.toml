@@ -649,6 +649,10 @@
 # (TOKULY_GEO_PIPELINE_LANES; console; restart: api, worker)
 # pipeline_lanes = 16
 
+# Imports one worker process reads at once (each may take a few hundred MB of memory).
+# (TOKULY_GEO_IMPORT_CONCURRENCY; console; restart: api, worker)
+# import_concurrency = 1
+
 [stamp]
 
 # Share of every paid pack sale kept by the platform, in percent (0-100).
@@ -1466,6 +1470,11 @@
 # Streams a channel may have that are not over yet.
 # (TOKULY_LIVE_MAX_OPEN_STREAMS; console; restart: api, worker)
 # max_open_streams = 20
+
+# Raids a channel takes in an hour at most; more are refused (`RAID_LIMIT_REACHED`), whoever sends
+# them.
+# (TOKULY_LIVE_RAIDS_RECEIVED_PER_HOUR; console; restart: api, worker)
+# raids_received_per_hour = 3
 
 # How often players report that they are watching, in seconds.
 # (TOKULY_LIVE_REPORT_INTERVAL_SECONDS; console; restart: api, worker)

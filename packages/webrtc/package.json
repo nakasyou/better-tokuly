@@ -1,0 +1,20 @@
+{
+  "name": "@tokuly/webrtc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "WebRTC against the media server (WHIP to publish, WHEP to watch) and the capture a broadcast starts from, for the apps that run in a browser engine (web, studio).",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -358,7 +358,7 @@ describe("MiniAppScreen", () => {
     await screen.findByTestId("mini-app-consent");
     await pressArmed("mini-app-allow");
     // A tap outside, or "not now", while the grant is on its way: the sheet stays.
-    await act(() => fireEvent.press(screen.getByTestId("mini-app-consent-backdrop")));
+    await act(() => fireEvent.press(screen.getByTestId("sheet-outside")));
     expect(screen.getByTestId("mini-app-deny")).toBeDisabled();
     await act(() => fireEvent.press(screen.getByTestId("mini-app-deny")));
     expect(answerTo("1")).toBeUndefined();
@@ -395,7 +395,7 @@ describe("MiniAppScreen", () => {
     expect(limits).toEqual([HAND_OVER_TIMEOUT_MS]);
     // Not stuck: "not now" works again, and the mini app hears it.
     await waitFor(() => expect(screen.getByTestId("mini-app-deny")).toBeEnabled());
-    await act(() => fireEvent.press(screen.getByTestId("mini-app-consent-backdrop")));
+    await act(() => fireEvent.press(screen.getByTestId("sheet-outside")));
     await waitFor(() => expect(answerTo("1")?.error?.code).toBe("CONSENT_DENIED"));
     alert.mockRestore();
   });

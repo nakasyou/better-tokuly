@@ -41,6 +41,7 @@
     "@tokuly/i18n": "workspace:*",
     "@tokuly/miniapp": "workspace:*",
     "@tokuly/realtime": "workspace:*",
+    "@tokuly/webrtc": "workspace:*",
     "class-variance-authority": "catalog:",
     "clsx": "catalog:",
     "content-security-policy-builder": "^2.3.0",

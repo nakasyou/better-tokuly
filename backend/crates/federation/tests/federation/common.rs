@@ -31,11 +31,12 @@ use tokuly_federation::{
     signatures::{self, SignedRequest},
 };
 use tokuly_notes::{Notes, NotesConfig};
+use tokuly_notify::{Notify, NotifyConfig};
 use tokuly_social::{Social, SocialConfig};
 use tokuly_testkit::{TestApp, TestUser};
 use tower::ServiceExt as _;
 
-pub const MIGRATIONS: &[&str] = &["0001", "0100", "0200", "0400", "0500", "0700", "1400", "1700", "2600"];
+pub const MIGRATIONS: &[&str] = &["0001", "0100", "0200", "0400", "0500", "0700", "1200", "1400", "1700", "2600"];
 /// Where the test app says it lives (`TestApp` sets this public URL).
 pub const HERE: &str = "http://localhost:8080";
 
@@ -170,6 +171,7 @@ impl RemoteTimeline for TimelineBridge {
 pub struct Ctx {
     pub app: TestApp,
     pub fed: Federation,
+    pub notify: Notify,
     pub routes: Router,
     /// Whose following timeline `timeline_len` counts.
     reader: Mutex<Option<TestUser>>,
@@ -185,21 +187,22 @@ pub async fn start() -> Ctx {
 }
 
 pub async fn start_with(cfg: FederationConfig) -> Ctx {
-    let mut domain = None;
+    let (mut domain, mut notifications) = (None, None);
     let app = TestApp::start(MIGRATIONS, |core, identity, router| {
         let social = Social::new(core.clone(), identity.clone(), SocialConfig::default()).expect("social");
         let notes = Notes::new(core.clone(), identity.clone(), NotesConfig::default()).expect("notes");
         let fed = Federation::new(core.clone(), identity.clone(), cfg).expect("federation");
         fed.set_public_notes(Arc::new(NotesBridge(notes.clone())));
         fed.set_remote_timeline(Arc::new(TimelineBridge { core: core.clone() }));
-        let router = fed.register(notes.register(social.register(identity.register(router))));
-        domain = Some(fed);
+        let notify = Notify::new(core.clone(), identity.clone(), NotifyConfig::default()).expect("notify");
+        let router = fed.register(notes.register(social.register(identity.register(notify.register(router)))));
+        (domain, notifications) = (Some(fed), Some(notify));
         router
     })
     .await;
-    let fed = domain.expect("register ran");
+    let (fed, notify) = (domain.expect("register ran"), notifications.expect("register ran"));
     let routes = fed.http_routes();
-    Ctx { app, fed, routes, reader: Mutex::default() }
+    Ctx { app, fed, notify, routes, reader: Mutex::default() }
 }
 
 /// An HTTP answer of the federation endpoints.
@@ -210,6 +213,30 @@ pub struct Answer {
 }
 
 impl Ctx {
+    /// `user`'s notifications as (kind, body), newest first, once the
+    /// notification domain has handled every event emitted so far (again:
+    /// it takes each event once).
+    pub async fn inbox(&self, user: &TestUser) -> Vec<(String, String)> {
+        for event in self.app.events("").await {
+            if tokuly_notify::consumer::TOPICS.contains(&event.topic.as_str()) {
+                self.notify.handle_event(event).await.expect("notify handles it");
+            }
+        }
+        let inbox: Value = self
+            .app
+            .call("tokuly.notify.v1.InboxService/ListNotifications", Some(user), &json!({}))
+            .await
+            .expect("inbox");
+        inbox["notifications"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|n| {
+                (n["kind"].as_str().unwrap_or_default().to_owned(), n["body"].as_str().unwrap_or_default().to_owned())
+            })
+            .collect()
+    }
+
     pub async fn rpc(&self, method: &str, user: Option<&TestUser>, request: Value) -> Result<Value, String> {
         self.app
             .call::<_, Value>(&format!("tokuly.federation.v1.FederationService/{method}"), user, &request)

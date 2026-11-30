@@ -10,17 +10,9 @@ import {
 import { Search, X } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  FlatList,
-  Modal,
-  Pressable,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FlatList, Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { EmptyState, Spinner } from "#/components/page";
+import { Sheet } from "#/components/sheet";
 import { useTheme } from "#/lib/theme";
 import { useCatalog } from "./catalog";
 import { NS, useDeck, useRecentEmoji } from "./data";
@@ -202,16 +194,10 @@ export function EmojiPicker({
 }) {
   const { t } = useTranslation(NS);
   const { t: tc } = useTranslation("common");
-  const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityRole="none" className="flex-1 bg-black/40" onPress={onClose} />
-      <View
-        testID="emoji-picker"
-        className="rounded-t-3xl bg-surface pt-3"
-        style={{ height: Math.round(height * 0.55), paddingBottom: insets.bottom }}
-      >
+    <Sheet visible={visible} onClose={onClose} testID="emoji-picker">
+      <View className="-mx-2 flex-shrink" style={{ height: Math.round(height * 0.55) }}>
         <View className="flex-row items-center justify-between px-4 pb-2">
           <Text className="text-base font-black text-ink">{t("picker.title")}</Text>
           <Pressable
@@ -225,6 +211,6 @@ export function EmojiPicker({
         </View>
         {visible && <EmojiPanel unicode onPick={(choice) => onPick(choice.emoji)} />}
       </View>
-    </Modal>
+    </Sheet>
   );
 }

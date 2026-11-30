@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app bundle's Info.plist by the Tauri CLI. macOS shows these when the studio
+     first asks for the camera and the microphone (going live from the app, without OBS). -->
+<plist version="1.0">
+  <dict>
+    <key>NSCameraUsageDescription</key>
+    <string>Tokuly Studio はカメラの映像をライブ配信に使います。 / Tokuly Studio uses your camera for your live stream.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Tokuly Studio はマイクの音声をライブ配信に使います。 / Tokuly Studio uses your microphone for your live stream.</string>
+  </dict>
+</plist>

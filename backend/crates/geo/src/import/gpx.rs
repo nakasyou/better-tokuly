@@ -10,9 +10,11 @@ use chrono::{DateTime, Utc};
 use super::{Error, Fix, Item, PlaceHint, Sink, Spot};
 use crate::math;
 
-/// The largest GPX file read: the crate parses a file whole, and a day of
-/// one point a second is about 15 MB.
-pub(super) const MAX_GPX_BYTES: u64 = 64 * 1024 * 1024;
+/// The largest GPX file read. The crate parses a file whole, into about 17
+/// times its size of memory (a file of minimal points: 64 MB took 1.1 GB),
+/// so this keeps one import under 300 MB; a day of one point a second is
+/// about 10 to 15 MB.
+pub(super) const MAX_GPX_BYTES: u64 = 16 * 1024 * 1024;
 /// What starts a document type declaration, the only place entities are declared.
 const DOCTYPE: &[u8] = b"<!DOCTYPE";
 

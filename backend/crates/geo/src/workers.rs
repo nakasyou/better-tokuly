@@ -14,13 +14,14 @@ use tokio::sync::mpsc;
 use tokuly_core::{
     bus::{STREAM_LOCATIONS, StartAt},
     events::{self, ConsumeOptions},
+    jobs::JobOptions,
     prelude::*,
     presence::{LOCATION_SUBJECT_PREFIX, LocationReport},
 };
 use tokuly_identity::settings;
 use tokuly_proto::geo::LocationSample;
 
-use crate::{Geo, consumers};
+use crate::{Geo, consumers, imports};
 
 /// Durable name of the location stream consumer; worker processes share it.
 const LOCATION_CONSUMER: &str = "geo-pipeline";
@@ -50,6 +51,21 @@ impl Geo {
     pub fn spawn_workers(&self) {
         let geo = self.clone();
         tokio::spawn(async move { geo.run_location_consumer().await });
+
+        let geo = self.clone();
+        tokio::spawn(async move {
+            let handler = geo.clone();
+            // Reading an export is memory and CPU work: few at a time per worker process.
+            let options =
+                JobOptions { concurrency: geo.cfg.import_concurrency, lease: Duration::from_secs(120), max_deliver: 3 };
+            geo.core
+                .jobs
+                .run(imports::JOB_IMPORT, options, geo.core.shutdown.clone(), move |job: imports::ImportJob| {
+                    let geo = handler.clone();
+                    async move { geo.run_import(job.import_id).await }
+                })
+                .await;
+        });
 
         let geo = self.clone();
         tokio::spawn(async move {

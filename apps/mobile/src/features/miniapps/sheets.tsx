@@ -3,11 +3,11 @@ import type { Card } from "@tokuly/miniapp/protocol";
 import { Check } from "lucide-react-native";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { Avatar } from "#/components/avatar";
 import { Button } from "#/components/button";
 import { Spinner } from "#/components/page";
+import { Sheet } from "#/components/sheet";
 import { TextField } from "#/components/text-field";
 import { useFriends } from "#/features/friends/data";
 import { useTheme } from "#/lib/theme";
@@ -20,7 +20,7 @@ import { AppIcon } from "./parts";
  * back button is the sheet's "no" (`onClose`), except while what the person
  * said yes to is on its way (`busy`).
  */
-function Sheet({
+function MiniAppSheet({
   visible,
   testID,
   title,
@@ -39,32 +39,19 @@ function Sheet({
   footer: ReactNode;
   children: ReactNode;
 }) {
-  const insets = useSafeAreaInsets();
   const close = () => {
     if (!busy) onClose();
   };
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
-      <Pressable
-        testID={`${testID}-backdrop`}
-        accessibilityRole="none"
-        className="flex-1 bg-black/40"
-        onPress={close}
-      />
-      <KeyboardAvoidingView behavior="padding">
-        <View
-          testID={testID}
-          className="max-h-[680px] gap-3 rounded-t-3xl bg-surface px-5 pt-5"
-          style={{ paddingBottom: insets.bottom + 16 }}
-        >
-          <Text className="text-xl font-black text-ink">{title}</Text>
-          <Text className="-mt-1 text-sm leading-5 text-ink-soft">{lead}</Text>
-          {children}
-          {/* Mounted with the sheet: the buttons' arming counts from when they appear. */}
-          {visible && footer}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    <Sheet visible={visible} onClose={close} dismissible={!busy} testID={testID}>
+      <View className="max-h-[680px] flex-shrink gap-3 px-3 pt-1">
+        <Text className="text-xl font-black text-ink">{title}</Text>
+        <Text className="-mt-1 text-sm leading-5 text-ink-soft">{lead}</Text>
+        {children}
+        {/* Mounted with the sheet: the buttons' arming counts from when they appear. */}
+        {visible && footer}
+      </View>
+    </Sheet>
   );
 }
 
@@ -108,7 +95,7 @@ export function ConsentSheet({
   const { t } = useTranslation("mobile");
   const { colors } = useTheme();
   return (
-    <Sheet
+    <MiniAppSheet
       visible={visible}
       testID="mini-app-consent"
       title={t("miniApps.consent.title", { name: miniApp.name })}
@@ -138,7 +125,7 @@ export function ConsentSheet({
         ))}
       </View>
       <Text className="text-xs leading-4 text-ink-faint">{t("miniApps.consent.revokeHint")}</Text>
-    </Sheet>
+    </MiniAppSheet>
   );
 }
 
@@ -187,7 +174,7 @@ export function FriendsSheet({
           : [...picked, user],
     );
   return (
-    <Sheet
+    <MiniAppSheet
       visible={visible}
       testID="mini-app-friends"
       title={t("miniApps.friends.title")}
@@ -247,7 +234,7 @@ export function FriendsSheet({
           })
         )}
       </ScrollView>
-    </Sheet>
+    </MiniAppSheet>
   );
 }
 
@@ -277,7 +264,7 @@ export function ShareSheet({
 }) {
   const { t } = useTranslation("mobile");
   return (
-    <Sheet
+    <MiniAppSheet
       visible={visible}
       testID="mini-app-share"
       title={t("miniApps.share.title")}
@@ -308,7 +295,7 @@ export function ShareSheet({
           </View>
         </View>
       )}
-    </Sheet>
+    </MiniAppSheet>
   );
 }
 

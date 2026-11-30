@@ -437,7 +437,7 @@ are refused with `OVERLAY_CSS_UNSAFE`, as is `</style`.
 
 ## API tokens
 
-What a token of the developer platform needs for each of the 57 RPCs is listed
+What a token of the developer platform needs for each of the 59 RPCs is listed
 in `tokuly_core::api_access`; the scopes are `live:read` and `live:write`
 (marked sensitive: `live:read` shows who is watching and who is restricted in
 which chat).
@@ -445,11 +445,11 @@ which chat).
 | What | Needs |
 |---|---|
 | reading streams, chat, replay, polls, clips, gift tiers, top supporters, presets | `live:read` |
-| `ListViewers`, `ListModerators`, `ListChatRestrictions`, `GetBannedWords`, the analytics RPCs | `live:read` |
+| `ListViewers`, `ListModerators`, `ListChatRestrictions`, `GetBannedWords`, `GetRaidSettings`, the analytics RPCs | `live:read` |
 | `ListFriendStreams` | `live:read` + `social:read` |
 | `ListSentGifts`, `ListReceivedGifts` | `live:read` + `wallet:read` |
 | creating, editing, ending and deleting streams, reminders, `ReportWatching`, chat, polls, clips, `SendTestAlert` | `live:write` |
-| chat moderation: delete, pin, restrict, banned words, chat settings | `live:write` |
+| chat moderation: delete, pin, restrict, banned words, chat settings; `SetRaidSettings` | `live:write` |
 | `SendGift` | `live:write` + `wallet:write` |
 | `GetOverlay` | `live:read` (and the widget's token, which the request carries) |
 | `GetIngestInfo`, `RotateStreamKey`, `StartStream`, `RaidStream` | a session |
@@ -587,6 +587,7 @@ chat restrictions, reminders, poll votes.
 | `TOKULY_LIVE_RECORDINGS_MAX_AGE_HOURS` | `48` | How long an unclaimed or failed recording is kept. |
 | `TOKULY_LIVE_DELETED_RETENTION_DAYS` | `30` | How long a deleted stream and its chat are kept. |
 | `TOKULY_LIVE_MAX_OPEN_STREAMS` | `20` | Streams per channel that are not over. |
+| `TOKULY_LIVE_RAIDS_RECEIVED_PER_HOUR` | `3` | Raids a channel takes in an hour; more are refused (`RAID_LIMIT_REACHED`). |
 | `TOKULY_LIVE_REPORT_INTERVAL_SECONDS` | `15` | Heartbeat cadence asked of players. |
 | `TOKULY_LIVE_ANNOUNCE_BATCH_SIZE` | `500` | Recipients per `live.announce` job. |
 | `TOKULY_LIVE_FFMPEG_PATH` / `TOKULY_LIVE_FFPROBE_PATH` | `ffmpeg` / `ffprobe` | Tools for archives and clips. |
@@ -608,7 +609,7 @@ most 366 days ahead.
 | `live-reminder:<user>` | 60 / minute |
 | `live-watch:<stream>:<viewer>` | 20 / minute |
 | `live-lists:<user>` | 60 / minute (`ListSubscribedStreams`, `ListViewers`) |
-| `live-raid:<user>` | 5 / hour |
+| `live-raid:<user>` | 5 / hour (raids sent; raids a channel receives: `TOKULY_LIVE_RAIDS_RECEIVED_PER_HOUR`) |
 | `live-chat:<stream>:<user>` | 8 / 10 seconds (plus slow mode) |
 | `live-moderate:<user>` | 120 / minute (delete, pin, settings, banned words, restrict, end poll) |
 | hook failures per peer address | 10 wrong secrets / minute, then `429` |

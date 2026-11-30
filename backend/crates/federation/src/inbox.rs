@@ -40,7 +40,7 @@ use crate::{
     delivery::{self, Outgoing},
     documents, html,
     instances::Policy,
-    interactions::{Incoming, Kind, MAX_MENTIONS, MENTIONS_READ},
+    interactions::{Incoming, Kind, MAX_MENTIONS, MENTIONS_READ, Quoted},
     remote::{self, FetchError, RemoteActor, authority},
     signatures::{SignedRequest, Verified},
 };
@@ -117,6 +117,11 @@ fn content_warning(object: &Value) -> Option<String> {
         .map(|(line, _)| html::plain(line, MAX_WARNING_CHARS))
         .filter(|line| !line.is_empty());
     line.or_else(|| (object["sensitive"].as_bool() == Some(true)).then(String::new))
+}
+
+/// When a post was last edited (`updated`), never later than now.
+fn edited_at(object: &Value) -> Option<Time> {
+    time_of(&object["updated"]).map(|time| time.min(chrono::Utc::now()))
 }
 
 /// The longest content-warning line kept.
@@ -272,6 +277,7 @@ impl Federation {
                     url: "",
                     text: "",
                     warning: None,
+                    edited_at: None,
                 };
                 self.interacted(signer, incoming).await
             }
@@ -335,8 +341,13 @@ impl Federation {
             self.post_withdrawn(signer, uri).await?;
             return Ok((StatusCode::ACCEPTED, "narrowed"));
         }
-        // A reply to a note of ours, mentions of accounts here: told to them.
-        if !edit {
+        // A reply to a note of ours, mentions of accounts here: told to
+        // them; an edit of one is quoted as it reads now.
+        if edit {
+            let (text, warning) = self.quoted_text(signer, object);
+            let post = Quoted { text: &text, warning: warning.as_deref(), edited_at: edited_at(object) };
+            self.post_edited(signer, uri, post).await?;
+        } else {
             self.replied_or_mentioned(signer, uri, object).await?;
         }
         // Replies are not shown in the timelines (a later step).
@@ -373,8 +384,8 @@ impl Federation {
     /// author hears of it), mentions of accounts here (at most
     /// [`MAX_MENTIONS`], each once, the replied-to author not twice).
     async fn replied_or_mentioned(&self, signer: &RemoteActor, uri: &str, object: &Value) -> AppResult<()> {
-        let text = html::read_post(as2::text(object, "content").map_or("", |(text, _)| text), &signer.host).plain;
-        let warning = content_warning(object);
+        let (text, warning) = self.quoted_text(signer, object);
+        let edited_at = edited_at(object);
         let url = self.original_url(signer, uri, object);
         let reply_to = id_of(&object["inReplyTo"]).and_then(|parent| self.our_note(parent));
         let mut told = Vec::new();
@@ -387,6 +398,7 @@ impl Federation {
                 url: &url,
                 text: &text,
                 warning: warning.as_deref(),
+                edited_at,
             };
             self.interacted(signer, incoming).await?;
             let author: Option<Uuid> = sqlx::query_scalar("SELECT author_id FROM federation_notes WHERE note_id = $1")
@@ -421,10 +433,18 @@ impl Federation {
                 url: &url,
                 text: &text,
                 warning: warning.as_deref(),
+                edited_at,
             };
             self.interacted(signer, incoming).await?;
         }
         Ok(())
+    }
+
+    /// A reply or mention's text, plain (what muted words are matched against
+    /// and what notifications quote), and its content warning.
+    fn quoted_text(&self, signer: &RemoteActor, object: &Value) -> (String, Option<String>) {
+        let text = html::read_post(as2::text(object, "content").map_or("", |(text, _)| text), &signer.host).plain;
+        (text, content_warning(object))
     }
 
     /// Records a post or interaction over an account's cap.
@@ -491,7 +511,7 @@ impl Federation {
             images,
             // A server's clock is not ours: never in the future.
             published_at: time_of(&object["published"]).map_or(now, |time| time.min(now)),
-            edited_at: time_of(&object["updated"]).map(|time| time.min(now)),
+            edited_at: edited_at(object),
         }
     }
 

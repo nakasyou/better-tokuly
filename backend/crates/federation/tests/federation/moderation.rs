@@ -528,3 +528,85 @@ async fn a_reply_behind_a_content_warning_is_quoted_by_its_warning() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_reply_or_mention_deleted_or_narrowed_elsewhere_leaves_the_inbox() {
+    let ctx = start().await;
+    let remote = Remote::start().await;
+    let (yui, mio) = (ctx.federating("yui").await, ctx.federating("mio").await);
+    let (_, note_url) = published(&ctx, &yui, "映画みた!").await;
+    let send = |name: &'static str, kind: &'static str, object: Value| {
+        let request = remote.signed(name, "/ap/inbox", &remote.activity(name, kind, &object));
+        let ctx = &ctx;
+        async move { ctx.send(request).await.status }
+    };
+    let deleted = reply(&remote, "carol", "犯人は執事", Some(&note_url), &[]);
+    let narrowed = reply(&remote, "dave", "犯人は庭師", Some(&note_url), &[]);
+    let mention = reply(&remote, "erin", "犯人はメイド", None, &[ctx.actor_url(&mio).await]);
+    for (name, post) in [("carol", &deleted), ("dave", &narrowed), ("erin", &mention)] {
+        assert_eq!(send(name, "Create", post.clone()).await, 202);
+    }
+    send("bob", "Like", json!(note_url)).await;
+    assert_eq!(ctx.inbox(&yui).await.len(), 3);
+    assert_eq!(ctx.inbox(&mio).await.len(), 1);
+
+    // Deleted there (twice: at least once), narrowed to followers there.
+    for _ in 0..2 {
+        send("carol", "Delete", json!({ "id": deleted["id"], "type": "Tombstone" })).await;
+    }
+    let mut followers_only = narrowed.clone();
+    followers_only["to"] = json!([format!("{}/followers", remote.actor("dave"))]);
+    followers_only["cc"] = json!([]);
+    assert_eq!(send("dave", "Update", followers_only).await, 202);
+    send("erin", "Delete", json!({ "id": mention["id"], "type": "Tombstone" })).await;
+
+    // The excerpts are gone; bob's like of the note stays.
+    let left = ctx.inbox(&yui).await;
+    assert_eq!(left.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["note.remote_like"]);
+    assert!(ctx.inbox(&mio).await.is_empty());
+    let withdrawn = ctx.app.events("federation.interaction.withdrawn").await;
+    let ours = withdrawn.iter().filter(|event| [json!(yui.id), json!(mio.id)].contains(&event.data["user_id"]));
+    assert_eq!(ours.count(), 3, "one per interaction, not per Delete");
+}
+
+#[tokio::test]
+async fn a_content_warning_added_elsewhere_covers_what_the_notification_quoted() {
+    let ctx = start().await;
+    let remote = Remote::start().await;
+    let (yui, mio) = (ctx.federating("yui").await, ctx.federating("mio").await);
+    let (note, note_url) = published(&ctx, &yui, "映画みた!").await;
+    let send = |kind: &'static str, object: Value| {
+        let request = remote.signed("carol", "/ap/inbox", &remote.activity("carol", kind, &object));
+        let ctx = &ctx;
+        async move { ctx.send(request).await.status }
+    };
+    let post = reply(&remote, "carol", "犯人は執事", Some(&note_url), &[ctx.actor_url(&mio).await]);
+    send("Create", post.clone()).await;
+    assert_eq!(ctx.inbox(&yui).await, [("note.remote_reply".to_owned(), "犯人は執事".to_owned())]);
+
+    // Edited there: a warning over the same text.
+    let revision = |summary: Option<&str>, updated: &str| {
+        let mut revised = post.clone();
+        revised["summary"] = json!(summary);
+        revised["updated"] = json!(updated);
+        revised
+    };
+    assert_eq!(send("Update", revision(Some("ネタバレ"), "2026-11-28T11:00:00Z")).await, 202);
+    send("Update", revision(Some("ネタバレ"), "2026-11-28T11:00:00Z")).await;
+    // An older revision arriving late does not bring the text back.
+    send("Update", revision(None, "2026-11-28T10:30:00Z")).await;
+
+    for user in [&yui, &mio] {
+        let inbox = ctx.inbox(user).await;
+        assert_eq!(inbox.len(), 1, "no second notification");
+        assert_eq!(inbox[0].1, "⚠️ ネタバレ");
+    }
+    assert_eq!(notices(&ctx, &yui).await.len(), 1);
+    assert_eq!(counters(&ctx, &yui, note).await, (0, 0, 1), "and no second reply");
+
+    // `sensitive` without a line: the generic words.
+    let mut sensitive = revision(None, "2026-11-28T12:00:00Z");
+    sensitive["sensitive"] = json!(true);
+    send("Update", sensitive).await;
+    assert_eq!(ctx.inbox(&yui).await[0].1, "注意書きのついた投稿");
+}

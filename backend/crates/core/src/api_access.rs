@@ -1049,6 +1049,9 @@ const TABLE: &[(&str, &[(&str, Rule, Caller)])] = &[
         ("ListViewers", Read, SignedIn),
         // Ends the stream and sends its whole audience to someone else's.
         ("RaidStream", Session, SignedIn),
+        // Whose raids the caller's channel takes.
+        ("GetRaidSettings", Read, SignedIn),
+        ("SetRaidSettings", Write, SignedIn),
     ]),
     ("tokuly.live.v1.LiveChatService", &[
         ("SendChatMessage", Write, SignedIn),
@@ -1635,8 +1638,11 @@ mod tests {
         assert_eq!(scopes("/tokuly.live.v1.LiveStreamService/EndStream"), ["live:write"]);
         assert_eq!(scopes("/tokuly.live.v1.LiveChatService/RestrictChatUser"), ["live:write"]);
         assert_eq!(scopes("/tokuly.live.v1.OverlayService/GetOverlay"), ["live:read"]);
+        // Whose raids a channel takes is the channel's own setting, read and written with the domain.
+        assert_eq!(scopes("/tokuly.live.v1.LiveStreamService/GetRaidSettings"), ["live:read"]);
+        assert_eq!(scopes("/tokuly.live.v1.LiveStreamService/SetRaidSettings"), ["live:write"]);
         let live = classified().filter(|(path, _)| path.starts_with("/tokuly.live.v1.")).count();
-        assert_eq!(live, 57);
+        assert_eq!(live, 59);
     }
 
     #[test]

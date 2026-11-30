@@ -78,8 +78,15 @@ export default {
   edit: {
     audienceOnWeb: "This audience (a circle, close friends) is changed on the web.",
   },
+  publish: {
+    methodLead: "Go live straight from this app, or use OBS or another encoder.",
+    app: "From this app",
+    denied: "Camera and microphone access is off. Check your computer's privacy settings",
+    unsupported: "This system can't broadcast from the app. Use OBS or another encoder",
+    keepOpen:
+      "Keep this window open. Switching to another stream or closing the app stops sending.",
+  },
   stream: {
-    ingest: "Encoder settings",
     goLive: "Go live",
     end: "End stream",
     endConfirm: "End the stream? Viewers are told, and it cannot be resumed.",

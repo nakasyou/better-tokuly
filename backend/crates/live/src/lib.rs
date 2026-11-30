@@ -53,6 +53,7 @@ pub mod lifecycle;
 pub mod media_server;
 pub mod overlays;
 pub mod polls;
+pub mod raids;
 pub mod recordings;
 pub mod search;
 pub mod streams;

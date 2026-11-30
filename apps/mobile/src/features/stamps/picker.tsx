@@ -4,10 +4,10 @@ import { router } from "expo-router";
 import { Clock, Heart, Smile, Store } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, Modal, Pressable, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FlatList, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { Button } from "#/components/button";
 import { EmptyState, Spinner } from "#/components/page";
+import { Sheet } from "#/components/sheet";
 import { mediaUrl } from "#/lib/config";
 import { useTheme } from "#/lib/theme";
 import { NS, useLibrary, usePack } from "./data";
@@ -35,7 +35,6 @@ export function StampPicker({
 }) {
   const { t } = useTranslation(NS);
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const library = useLibrary(visible);
   const [shelf, setShelf] = useState<Shelf>("recents");
@@ -51,13 +50,8 @@ export function StampPicker({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable accessibilityRole="none" className="flex-1 bg-black/40" onPress={onClose} />
-      <View
-        testID="stamp-picker"
-        className="rounded-t-3xl bg-surface pt-3"
-        style={{ height: Math.round(height * 0.55), paddingBottom: insets.bottom }}
-      >
+    <Sheet visible={visible} onClose={onClose} testID="stamp-picker">
+      <View className="-mx-2 flex-shrink" style={{ height: Math.round(height * 0.55) }}>
         <View className="flex-row items-center justify-between px-4 pb-2">
           <Text className="text-base font-black text-ink">{t("picker.title")}</Text>
           <Pressable
@@ -93,7 +87,7 @@ export function StampPicker({
           </>
         )}
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 

@@ -65,6 +65,9 @@ struct FootprintSight {
     /// their view of the footprints stopped, and the ghost rule row holding
     /// the totals of that moment.
     as_of: Option<(DateTime<Utc>, Uuid)>,
+    /// The caller is the owner: their unshared imports count too (no one
+    /// else ever gets them).
+    own: bool,
 }
 
 /// What uncovering cells changed.
@@ -145,12 +148,13 @@ impl Geo {
         let admin1s: Vec<&str> = regions.iter().map(|r| r.admin1_id.as_str()).collect();
 
         let mut tx = self.core.db.begin().await?;
-        out.new_cells = sqlx::query_scalar(
+        // A cell a shared import brought in becomes a live footprint (it was already counted).
+        let written: Vec<(i64, bool)> = sqlx::query_as(
             "INSERT INTO geo_cells (user_id, res, cell, lat, lng, first_at, country_id, admin1_id)
              SELECT $1, 9, t.cell, t.lat, t.lng, $2, t.country_id, t.admin1_id
              FROM UNNEST($3::bigint[], $4::float8[], $5::float8[], $6::text[], $7::text[]) AS t(cell, lat, lng, country_id, admin1_id)
-             ON CONFLICT DO NOTHING
-             RETURNING cell",
+             ON CONFLICT (user_id, res, cell) DO UPDATE SET import_id = NULL WHERE geo_cells.import_id IS NOT NULL
+             RETURNING cell, (xmax = 0) AS inserted",
         )
         .bind(user_id)
         .bind(at)
@@ -161,12 +165,15 @@ impl Geo {
         .bind(&admin1s)
         .fetch_all(&mut *tx)
         .await?;
+        out.new_cells = written.into_iter().filter(|(_, inserted)| *inserted).map(|(cell, _)| cell).collect();
         if out.new_cells.is_empty() {
             out.total = sqlx::query_scalar("SELECT cell_count FROM geo_users WHERE user_id = $1")
                 .bind(user_id)
                 .fetch_optional(&mut *tx)
                 .await?
                 .unwrap_or(0);
+            // Cells of a shared import may have become live ones.
+            tx.commit().await?;
             return Ok(out);
         }
 
@@ -471,6 +478,10 @@ impl Geo {
             }
         };
         tx.commit().await?;
+        let mut snapshot = snapshot;
+        if sight.own {
+            self.own_import_totals(sight.owner, &mut snapshot).await?;
+        }
         Ok(snapshot)
     }
 
@@ -496,7 +507,7 @@ impl Geo {
         }
         .filter(|(rule, _)| rule.mode != GhostMode::GHOST_MODE_PRECISE as i32)
         .map(|(rule, row)| (DateTime::from_timestamp_millis(rule.hidden_since_ms).unwrap_or(now), row));
-        Ok(FootprintSight { owner, allowed, as_of })
+        Ok(FootprintSight { owner, allowed, as_of, own: false })
     }
 
     /// Resolves whose footprints a request is about and what the caller may
@@ -505,7 +516,7 @@ impl Geo {
     async fn footprint_owner(&self, viewer: Uuid, user_id: &str) -> AppResult<FootprintSight> {
         let owner = parse_opt_id(user_id)?.unwrap_or(viewer);
         if owner == viewer {
-            return Ok(FootprintSight { owner, allowed: true, as_of: None });
+            return Ok(FootprintSight { owner, allowed: true, as_of: None, own: true });
         }
         let ctx = self.ctx_of(owner).await?;
         ensure!(
@@ -560,7 +571,7 @@ impl Geo {
     /// precisely if they do not.
     pub(crate) async fn explored_summary(&self, viewer: Option<Uuid>, user_id: Uuid) -> AppResult<(f64, i32)> {
         let sight = if viewer == Some(user_id) {
-            FootprintSight { owner: user_id, allowed: true, as_of: None }
+            FootprintSight { owner: user_id, allowed: true, as_of: None, own: true }
         } else {
             let ctx = self.ctx_of(user_id).await?;
             self.footprint_sight(viewer, user_id, &ctx).await?
@@ -718,6 +729,22 @@ impl FootprintService for Geo {
             .bind(cutoff)
             .fetch_all(&self.core.db)
             .await?;
+            if sight.own {
+                // The owner's unshared imports, on their map only.
+                let imported = self
+                    .own_import_cells(
+                        owner,
+                        u8::from(resolution) as i16,
+                        (south, north),
+                        (west, east),
+                        crossing,
+                        limit + 1,
+                    )
+                    .await?;
+                cells.extend(imported);
+                cells.sort_unstable();
+                cells.dedup();
+            }
             let truncated = cells.len() as i64 > limit;
             cells.truncate(limit as usize);
             ok(GetCellsResponse {

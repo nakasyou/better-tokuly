@@ -3,7 +3,9 @@
 # Same device as CI: API 34, google_apis, x86_64, Pixel 6, headless, software GPU.
 #   android.sh start | stop | status | env | locale <ja-JP|en-US> | shot <file.png>
 #   android.sh use <command…>   run a command (an APK install, a Maestro run) holding the emulator alone;
-#                               others wait for it. Every install and Maestro run goes through `use`.
+#                               others wait for it. adb installs, `adb shell pm`, `adb emu kill` and
+#                               `maestro test` outside `use` take the same lock on their own
+#                               (machine/emulator-lock, put in place by setup-android.sh).
 #   android.sh small <command…> the same on a small phone (AVD `tokuly-small`: 320x640 mdpi, the
 #                               smallest screen the app is laid out for): the Pixel 6 makes way for it
 #                               while the command runs and comes back after. The app and its data stay
@@ -18,9 +20,21 @@ PATH=$JAVA_HOME/bin:$A/platform-tools:$A/emulator:$HOME/.maestro/bin:$PATH
 PID=${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/run/emulator.pid
 LOG=${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/logs/emulator.log
 running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
+# The emulator's lock, which installs and Maestro runs outside `use` take too (adb and maestro
+# are wrapped: machine/emulator-lock). Held already inside `use`: a nested call goes on. A
+# `use` says so (TOKULY_EMULATOR_LOCK=held); an older android.sh handed down its locked
+# descriptor of the lock file instead.
+LOCK=${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/run/emulator.lock
 hold() {
-  exec 9>"${TOKULY_DEV_HOME:-$HOME/tokuly-dev}/run/emulator.lock"
+  local fd
+  for fd in "/proc/$$/fd"/*; do
+    [ "$(readlink -f "$fd" 2>/dev/null)" = "$(readlink -f "$LOCK")" ] && export TOKULY_EMULATOR_LOCK=held
+  done
+  [ "${TOKULY_EMULATOR_LOCK:-}" = held ] && return
+  mkdir -p "${LOCK%/*}"
+  exec 9>"$LOCK"
   flock -n 9 || { echo "emulator in use by another agent; waiting…" >&2; flock 9; }
+  export TOKULY_EMULATOR_LOCK=held
 }
 # A cold boot on a busy machine can leave System UI "not responding", and its dialog covers
 # every flow: wait for the boot to settle, then restart a System UI that hangs.
@@ -58,12 +72,13 @@ case "${1:-status}" in
     if running; then echo "emulator already running (pid $(cat "$PID"))"; exit 0; fi
     boot tokuly ;;
   stop)
-    halt; echo stopped ;;
+    hold; halt; echo stopped ;;
   status)
     if running; then echo "running (pid $(cat "$PID"))"; adb devices | tail -n +2; else echo "stopped"; fi ;;
   locale)
     # en-US (default, same as CI) for Maestro flows: with ja-JP, Gboard turns typed handles into kana.
     # For Japanese screenshots: sign in under en-US, then `locale ja-JP`; the app keeps its session.
+    hold
     adb root >/dev/null 2>&1; sleep 2
     adb shell "setprop persist.sys.locale ${2:?ja-JP|en-US}; setprop ctl.restart zygote"
     sleep 20; adb wait-for-device

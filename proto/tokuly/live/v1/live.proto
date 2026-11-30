@@ -124,10 +124,19 @@ service LiveStreamService {
   rpc ListViewers(ListViewersRequest) returns (ListViewersResponse);
   // Sends the audience of the caller's live stream to another stream that
   // is on air: viewers receive `LiveEvent.raid` with the target, the target
-  // chat a system message, and the caller's stream ends. Errors:
+  // chat a system message, and the caller's stream ends. Viewers in a block
+  // with the target's streamer are neither told nor moved. Errors:
   // STREAM_NOT_FOUND, STREAM_NOT_LIVE, RAID_TARGET_NOT_FOUND,
-  // RAID_TARGET_NOT_LIVE, RAID_SELF, RATE_LIMITED.
+  // RAID_TARGET_NOT_LIVE, RAID_SELF, RAID_REFUSED (the target's channel
+  // takes no raids from the caller, see `RaidSettings`),
+  // RAID_LIMIT_REACHED (the target's channel was raided as often as the
+  // server allows in an hour), RATE_LIMITED.
   rpc RaidStream(RaidStreamRequest) returns (RaidStreamResponse);
+  // Who may raid a channel of the caller. Errors: CHANNEL_NOT_FOUND.
+  rpc GetRaidSettings(GetRaidSettingsRequest) returns (GetRaidSettingsResponse);
+  // Changes who may raid a channel of the caller. Errors: CHANNEL_NOT_FOUND,
+  // RAID_POLICY_INVALID, RATE_LIMITED.
+  rpc SetRaidSettings(SetRaidSettingsRequest) returns (SetRaidSettingsResponse);
 }
 
 // Where a stream is in its life.
@@ -578,6 +587,45 @@ message RaidStreamResponse {
   StreamSummary target = 2;
   // How many viewers were sent along.
   int64 viewer_count = 3;
+}
+
+// Whose raids a channel's streams take.
+enum RaidPolicy {
+  RAID_POLICY_UNSPECIFIED = 0;
+  // Any channel's (the default).
+  RAID_POLICY_EVERYONE = 1;
+  // Only those of the streamer's friends.
+  RAID_POLICY_FRIENDS = 2;
+  // None.
+  RAID_POLICY_NOBODY = 3;
+}
+
+message RaidSettings {
+  RaidPolicy accept_from = 1;
+  // How many raids a channel takes in an hour at most (the server's limit,
+  // the same for every channel). Read-only.
+  int32 max_per_hour = 2;
+}
+
+message GetRaidSettingsRequest {
+  string channel_id = 1;
+}
+
+message GetRaidSettingsResponse {
+  RaidSettings settings = 1;
+}
+
+message SetRaidSettingsRequest {
+  string channel_id = 1;
+  RaidPolicy accept_from = 2 [
+    (buf.validate.field).enum.defined_only = true,
+    (buf.validate.field).enum.not_in = 0,
+    (tokuly.common.v1.reason) = "RAID_POLICY_INVALID"
+  ];
+}
+
+message SetRaidSettingsResponse {
+  RaidSettings settings = 1;
 }
 
 // ───────────────────────────── Chat ─────────────────────────────

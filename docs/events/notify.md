@@ -65,15 +65,18 @@ What the events below do with them:
   refers to the content taken down). Pushes already delivered cannot be
   recalled.
 
-**Edited comments.** `engagement.*` notifications quote a comment
-(`data.comment_id`) at a version (`data.edited_at`, `null` before the first
-edit). On `engagement.comment.edited`, entries quoting an older version
+**Edited comments and posts.** `engagement.*` notifications quote a comment
+(`data.comment_id`), and `note.remote_*` ones of a reply or mention from
+another server the post (`data.interaction_id`), at a version
+(`data.edited_at`, `null` before the first edit). On `engagement.comment.edited`, entries quoting an older version
 show the new body; an `engagement.mention` whose recipient is no longer
 mentioned leaves the inbox — except the subject owner's of a top-level
 comment, which becomes the ordinary entry the event names (`owner_notice`).
 Nobody the comment was hidden from is shown the new text. The latest edit
 per comment is remembered for 8 days, so edits handled out of order and
 requests or pushes about an older version end in the latest state.
+`federation.interaction.edited` does the same for a post from elsewhere
+(no mentions to take out: a post narrowed or deleted there is withdrawn).
 
 The consumer is idempotent on the event ID (`notify_processed_events`, written
 in the same transaction as the inbox entry). Events with the same collapse key
@@ -94,7 +97,9 @@ account's) for push.
 | `chat.message.deleted` | `{ message_id, … }` | withdraws `message_id` |
 | `engagement.comment.deleted` | `{ comment_id, … }` | withdraws `comment_id` |
 | `engagement.comment.hidden` | `{ comment_id, author_id, visible_to, changed_at, … }` | withdraws `comment_id` (and so the replies below it, whose entries name it as `parent_id`) from everyone but `author_id` and `visible_to`, as far as the entries are not newer than `changed_at` |
-| `engagement.comment.edited` | `{ comment_id, author_id, body, mentioned, owner_notice, edited_at, … }` | entries quoting an older version of the comment show `body`; mentions of people not in `mentioned` are withdrawn, the subject owner's turned into `owner_notice` (see "Edited comments") |
+| `engagement.comment.edited` | `{ comment_id, author_id, body, mentioned, owner_notice, edited_at, … }` | entries quoting an older version of the comment show `body`; mentions of people not in `mentioned` are withdrawn, the subject owner's turned into `owner_notice` (see "Edited comments and posts") |
+| `federation.interaction.withdrawn` | `{ interaction_id, user_id }` | withdraws `interaction_id`: the notifications of that reply or mention from elsewhere, not the others about the note it answered |
+| `federation.interaction.edited` | `{ interaction_id, user_id, body, edited_at }` | entries quoting an older version of the post show `body` (see "Edited comments and posts") |
 | `notes.note.deleted` / `notes.story.deleted` | `{ note_id, … }` / `{ story_id, … }` | withdraws the note / story |
 | `community.thread.deleted` | `{ community_id, thread_id }` | withdraws `thread_id` |
 | `video.playlist.deleted` | `{ playlist_id, owner_id }` | withdraws `playlist_id` |

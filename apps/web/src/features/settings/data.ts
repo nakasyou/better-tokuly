@@ -70,33 +70,38 @@ let unsaved = 0;
 /**
  * Changes fields of one settings group. The screen shows the new value at
  * once; if the server refuses it, the change is rolled back to what the server
- * has and the reason is shown.
+ * has and the reason is shown. Resolves to whether the server took it
+ * (false also when the settings are not loaded yet and nothing was sent).
  */
 export function changeSettings<G extends Group>(
   queryClient: QueryClient,
   group: G,
   patch: Partial<GroupValue<G>>,
-): void {
+): Promise<boolean> {
   const current = queryClient.getQueryData<identity.Settings>(keys.settings);
   const stored = current?.[group];
-  if (!current || !stored) return;
+  if (!current || !stored) return Promise.resolve(false);
   const next = { ...stored, ...patch };
   queryClient.setQueryData<identity.Settings>(keys.settings, { ...current, [group]: next });
 
   unsaved += 1;
-  saving = saving.then(async () => {
+  const saved = saving.then(async () => {
     try {
       const response = await accountClient().updateSettings({ [group]: next });
       unsaved -= 1;
       // While later changes are still queued the screen is ahead of this response.
       if (unsaved === 0 && response.settings)
         queryClient.setQueryData(keys.settings, response.settings);
+      return true;
     } catch (error) {
       unsaved -= 1;
       toast.error(errorMessage(error, { namespace: "settings" }));
       await queryClient.invalidateQueries({ queryKey: keys.settings });
+      return false;
     }
   });
+  saving = saved.then(() => undefined);
+  return saved;
 }
 
 /** `changeSettings` bound to the app's query client. */
