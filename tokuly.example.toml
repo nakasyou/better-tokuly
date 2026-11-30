@@ -875,8 +875,8 @@
 # (TOKULY_NEWS_TAG_KEYWORDS; console; restart: api, worker)
 # news_tag_keywords = ""
 
-# Directory of a published ONNX news ranker and its tokenizer/manifest.
-# When absent or invalid, the deterministic non-ML ranking is used.
+# Directory of a published ONNX news ranker and its tokenizer/manifest. When absent or invalid, the
+# deterministic non-ML ranking is used.
 # (TOKULY_NEWS_RANKER_MODEL_DIR; restart: api, worker)
 # news_ranker_model_dir = ""  # not set by default
 
