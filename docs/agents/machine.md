@@ -35,6 +35,7 @@ Map tiles for the web: `pmtiles serve $TOKULY_DEV_HOME/data/tiles --port 58090 -
   `./gradlew assembleRelease -PreactNativeArchitectures=x86_64`.
 - Docker: a Debian VM with Docker Engine: `tools/agent/machine/vm/create-vm.sh` once, then `$TOKULY_DEV_HOME/vm/start-vm.sh` and `ssh-vm.sh '<cmd>'`.
 - iOS needs macOS: that is the Mac agent's side (`agent:mac`).
+- GPU: an RTX 3080 Ti (12 GB; CUDA works with the torch `tools/news-recommender/uv.lock` pins, #876): ML runs keep their venv, datasets, Hugging Face cache and checkpoints under `$TOKULY_DEV_HOME/ml/`, never in the repo, use only public data or `tokuly news-training-export` output from the dev database, and use CPU RAM too (mind memguard).
 
 ## The Android release key
 
