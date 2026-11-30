@@ -19,43 +19,72 @@ test = false
 bench = false
 doctest = false
 
-# One feature per proto package (`proto/tokuly/<package>`), listing the
+# One feature per proto package (`proto/tokuly/<package>`): the package's crate
+# (`packages/<package>`; `realtime` is generated here, see build.rs) and the
 # packages its `.proto` files import. A crate enables the packages it names in
 # its own code; there is no default, so nothing compiles an API it does not use.
-# `tests/features.rs` keeps this table in step with the proto tree.
+# `tests/features.rs` keeps this table and the package crates in step with the
+# proto tree.
 [features]
-admin = ["common", "identity"]
-ask = ["common"]
-chat = ["common", "media"]
-common = []
-community = ["common"]
-dev = ["common"]
-emoji = ["common"]
-engagement = ["common"]
-federation = ["common"]
-feed = ["common"]
-geo = ["common", "identity"]
-identity = ["common"]
-live = ["common", "media", "video"]
-media = ["common"]
-moments = ["common"]
-notes = ["common", "media"]
-notify = ["common"]
-plans = ["common"]
-quest = ["common"]
+admin = ["dep:tokuly-proto-admin", "common", "identity"]
+ask = ["dep:tokuly-proto-ask", "common"]
+chat = ["dep:tokuly-proto-chat", "common", "media"]
+common = ["dep:tokuly-proto-common"]
+community = ["dep:tokuly-proto-community", "common"]
+dev = ["dep:tokuly-proto-dev", "common"]
+emoji = ["dep:tokuly-proto-emoji", "common"]
+engagement = ["dep:tokuly-proto-engagement", "common"]
+federation = ["dep:tokuly-proto-federation", "common"]
+feed = ["dep:tokuly-proto-feed", "common"]
+geo = ["dep:tokuly-proto-geo", "common", "identity"]
+identity = ["dep:tokuly-proto-identity", "common"]
+live = ["dep:tokuly-proto-live", "common", "media", "video"]
+media = ["dep:tokuly-proto-media", "common"]
+moments = ["dep:tokuly-proto-moments", "common"]
+notes = ["dep:tokuly-proto-notes", "common", "media"]
+notify = ["dep:tokuly-proto-notify", "common"]
+plans = ["dep:tokuly-proto-plans", "common"]
+quest = ["dep:tokuly-proto-quest", "common"]
 realtime = ["common"]
-school = ["common"]
-search = ["common"]
-shorts = ["common", "media"]
-social = ["common", "identity"]
-spaces = ["common"]
-stamp = ["common"]
-video = ["common", "media"]
-wallet = ["common"]
+school = ["dep:tokuly-proto-school", "common"]
+search = ["dep:tokuly-proto-search", "common"]
+shorts = ["dep:tokuly-proto-shorts", "common", "media"]
+social = ["dep:tokuly-proto-social", "common", "identity"]
+spaces = ["dep:tokuly-proto-spaces", "common"]
+stamp = ["dep:tokuly-proto-stamp", "common"]
+video = ["dep:tokuly-proto-video", "common", "media"]
+wallet = ["dep:tokuly-proto-wallet", "common"]
 # The generated `<Service>Client` types, for calling the API over Connect.
-client = []
+client = ["tokuly-proto-admin?/client", "tokuly-proto-ask?/client", "tokuly-proto-chat?/client", "tokuly-proto-common?/client", "tokuly-proto-community?/client", "tokuly-proto-dev?/client", "tokuly-proto-emoji?/client", "tokuly-proto-engagement?/client", "tokuly-proto-federation?/client", "tokuly-proto-feed?/client", "tokuly-proto-geo?/client", "tokuly-proto-identity?/client", "tokuly-proto-live?/client", "tokuly-proto-media?/client", "tokuly-proto-moments?/client", "tokuly-proto-notes?/client", "tokuly-proto-notify?/client", "tokuly-proto-plans?/client", "tokuly-proto-quest?/client", "tokuly-proto-school?/client", "tokuly-proto-search?/client", "tokuly-proto-shorts?/client", "tokuly-proto-social?/client", "tokuly-proto-spaces?/client", "tokuly-proto-stamp?/client", "tokuly-proto-video?/client", "tokuly-proto-wallet?/client"]
 
 [dependencies]
+tokuly-proto-admin = { path = "packages/admin", optional = true }
+tokuly-proto-ask = { path = "packages/ask", optional = true }
+tokuly-proto-chat = { path = "packages/chat", optional = true }
+tokuly-proto-common = { path = "packages/common", optional = true }
+tokuly-proto-community = { path = "packages/community", optional = true }
+tokuly-proto-dev = { path = "packages/dev", optional = true }
+tokuly-proto-emoji = { path = "packages/emoji", optional = true }
+tokuly-proto-engagement = { path = "packages/engagement", optional = true }
+tokuly-proto-federation = { path = "packages/federation", optional = true }
+tokuly-proto-feed = { path = "packages/feed", optional = true }
+tokuly-proto-geo = { path = "packages/geo", optional = true }
+tokuly-proto-identity = { path = "packages/identity", optional = true }
+tokuly-proto-live = { path = "packages/live", optional = true }
+tokuly-proto-media = { path = "packages/media", optional = true }
+tokuly-proto-moments = { path = "packages/moments", optional = true }
+tokuly-proto-notes = { path = "packages/notes", optional = true }
+tokuly-proto-notify = { path = "packages/notify", optional = true }
+tokuly-proto-plans = { path = "packages/plans", optional = true }
+tokuly-proto-quest = { path = "packages/quest", optional = true }
+tokuly-proto-school = { path = "packages/school", optional = true }
+tokuly-proto-search = { path = "packages/search", optional = true }
+tokuly-proto-shorts = { path = "packages/shorts", optional = true }
+tokuly-proto-social = { path = "packages/social", optional = true }
+tokuly-proto-spaces = { path = "packages/spaces", optional = true }
+tokuly-proto-stamp = { path = "packages/stamp", optional = true }
+tokuly-proto-video = { path = "packages/video", optional = true }
+tokuly-proto-wallet = { path = "packages/wallet", optional = true }
 connectrpc.workspace = true
 buffa.workspace = true
 buffa-types.workspace = true
@@ -69,9 +98,4 @@ buffa-descriptor = "0.9.2"
 cel = { version = "=0.15.1", default-features = false }
 
 [build-dependencies]
-connectrpc-build.workspace = true
-protoc-gen-protovalidate-buffa.workspace = true
-# The `buf.validate` options, to find the messages that carry rules (build.rs).
-protovalidate-buffa-protos = "=0.7.2"
-buffa.workspace = true
-buffa-codegen.workspace = true
+tokuly-proto-codegen = { path = "codegen" }

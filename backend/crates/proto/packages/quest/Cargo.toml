@@ -1,0 +1,32 @@
+[package]
+name = "tokuly-proto-quest"
+description = "The generated code of proto/tokuly/quest (used through tokuly-proto)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+[features]
+# The generated `<Service>Client` types.
+client = []
+
+[dependencies]
+tokuly-proto-common = { path = "../common" }
+connectrpc.workspace = true
+buffa.workspace = true
+buffa-types.workspace = true
+protovalidate-buffa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+tokuly-proto-codegen = { path = "../../codegen" }

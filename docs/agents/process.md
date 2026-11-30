@@ -51,6 +51,13 @@ A pure move of shared code goes first, the feature on top. Review and merge the 
 moves of several areas touch the same index files and conflict with each other while they wait. After the
 squash merge, move the feature onto main with `git rebase --onto origin/main <old head of the move>`.
 
+Reviewers push fixes to authors' branches, and main moves while you work: on 11/30 a soft reset onto an
+`origin/main` that a fetch had just moved, and a force push whose lease a fetch had already updated, lost
+work. So note the SHAs before you start and use only those: rebase onto a fixed base (`git rebase <sha>`),
+and push with `--force-with-lease=<branch>:<sha of the remote branch you started from>`, never a bare
+`--force-with-lease`. A refused push means someone pushed meanwhile: fetch, take their commits into yours,
+and push again against the new SHA.
+
 ## Releasing
 
 The lead cuts a tag, on a commit of main only (the tag run gets the signing key; `v*` tags cannot be moved

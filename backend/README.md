@@ -74,10 +74,14 @@ tokuly-proto = { workspace = true, features = ["chat", "common", "media"] }
 tokuly-proto = { workspace = true, features = ["social"] }
 ```
 
+Each package is generated in a crate of its own
+(`backend/crates/proto/packages/<package>`, `tokuly-proto-<package>`) that
+depends on the crates of the packages it imports, so a `.proto` change
+recompiles that package and the ones importing it, not the whole API.
 When a `.proto` starts importing another package, add that package to its
-feature in `backend/crates/proto/Cargo.toml` (`cargo test -p tokuly-proto`
-checks the table). A new package needs a feature there and an alias in
-`backend/crates/proto/src/lib.rs`.
+feature in `backend/crates/proto/Cargo.toml` and to its crate's dependencies
+(`cargo test -p tokuly-proto` checks both). A new package needs a feature and
+a crate: copy one under `packages/`.
 
 ## Running
 

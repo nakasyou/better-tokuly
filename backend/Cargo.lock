@@ -8893,17 +8893,437 @@ name = "tokuly-proto"
 version = "0.1.0"
 dependencies = [
  "buffa",
- "buffa-codegen",
  "buffa-descriptor",
  "buffa-types",
  "cel",
  "connectrpc",
- "connectrpc-build",
- "protoc-gen-protovalidate-buffa",
  "protovalidate-buffa",
- "protovalidate-buffa-protos",
  "serde",
  "serde_json",
+ "tokuly-proto-admin",
+ "tokuly-proto-ask",
+ "tokuly-proto-chat",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-community",
+ "tokuly-proto-dev",
+ "tokuly-proto-emoji",
+ "tokuly-proto-engagement",
+ "tokuly-proto-federation",
+ "tokuly-proto-feed",
+ "tokuly-proto-geo",
+ "tokuly-proto-identity",
+ "tokuly-proto-live",
+ "tokuly-proto-media",
+ "tokuly-proto-moments",
+ "tokuly-proto-notes",
+ "tokuly-proto-notify",
+ "tokuly-proto-plans",
+ "tokuly-proto-quest",
+ "tokuly-proto-school",
+ "tokuly-proto-search",
+ "tokuly-proto-shorts",
+ "tokuly-proto-social",
+ "tokuly-proto-spaces",
+ "tokuly-proto-stamp",
+ "tokuly-proto-video",
+ "tokuly-proto-wallet",
+]
+
+[[package]]
+name = "tokuly-proto-admin"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-identity",
+]
+
+[[package]]
+name = "tokuly-proto-ask"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-chat"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-media",
+]
+
+[[package]]
+name = "tokuly-proto-codegen"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-codegen",
+ "connectrpc-build",
+ "protoc-gen-protovalidate-buffa",
+]
+
+[[package]]
+name = "tokuly-proto-common"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+]
+
+[[package]]
+name = "tokuly-proto-community"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-dev"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-emoji"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-engagement"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-federation"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-feed"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-geo"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-identity",
+]
+
+[[package]]
+name = "tokuly-proto-identity"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-live"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-media",
+ "tokuly-proto-video",
+]
+
+[[package]]
+name = "tokuly-proto-media"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-moments"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-notes"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-media",
+]
+
+[[package]]
+name = "tokuly-proto-notify"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-plans"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-quest"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-school"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-search"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-shorts"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-media",
+]
+
+[[package]]
+name = "tokuly-proto-social"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-identity",
+]
+
+[[package]]
+name = "tokuly-proto-spaces"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-stamp"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+]
+
+[[package]]
+name = "tokuly-proto-video"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
+ "tokuly-proto-media",
+]
+
+[[package]]
+name = "tokuly-proto-wallet"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "connectrpc",
+ "protovalidate-buffa",
+ "serde",
+ "serde_json",
+ "tokuly-proto-codegen",
+ "tokuly-proto-common",
 ]
 
 [[package]]

@@ -1,9 +1,9 @@
-//! The feature table in `Cargo.toml` follows the proto tree: one feature per
-//! package, depending on exactly the packages its `.proto` files import.
+//! The feature table in `Cargo.toml` and the package crates follow the proto
+//! tree: one feature and one crate (`packages/<package>`) per package, each
+//! depending on exactly the packages its `.proto` files import.
 //!
-//! A build that enables a package without what it imports fails in `build.rs`,
-//! but only the combinations somebody builds are ever tried; this checks the
-//! whole table.
+//! A package crate missing what it imports fails in its build script, but
+//! only the crates somebody builds are ever tried; this checks all of them.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -64,16 +64,64 @@ fn proto_packages() -> Table {
     packages
 }
 
+/// The `[features]` table of `tokuly-proto`, without the package crates
+/// (`dep:tokuly-proto-<package>`), which [`each_package_has_its_crate`]
+/// checks.
+fn feature_packages(features: &Table) -> Table {
+    features
+        .iter()
+        .map(|(name, enables)| {
+            (name.clone(), enables.iter().filter(|item| !item.starts_with("dep:")).cloned().collect())
+        })
+        .collect()
+}
+
+/// The crates under `packages/` with the package crates each depends on
+/// (`tokuly-proto-common` is `common`).
+fn package_crates() -> Table {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("packages");
+    let mut crates = Table::new();
+    for entry in fs::read_dir(&root).unwrap().map(Result::unwrap).filter(|entry| entry.path().is_dir()) {
+        let manifest = fs::read_to_string(entry.path().join("Cargo.toml")).unwrap();
+        let package = entry.file_name().to_string_lossy().into_owned();
+        assert!(
+            manifest.contains(&format!("\nname = \"tokuly-proto-{package}\"\n")),
+            "packages/{package} is the crate tokuly-proto-{package}"
+        );
+        let dependencies = manifest.split("\n[dependencies]\n").nth(1).expect("a [dependencies] table");
+        let dependencies = dependencies.split("\n[").next().unwrap();
+        let imports = dependencies
+            .lines()
+            .filter_map(|line| line.strip_prefix("tokuly-proto-")?.split_once(' ').map(|(name, _)| name.to_owned()))
+            .collect();
+        crates.insert(package, imports);
+    }
+    crates
+}
+
 #[test]
 fn the_feature_table_mirrors_the_proto_imports() {
     let mut features = manifest_features();
     assert!(!features.contains_key("default"), "no default features: every crate says which packages it uses");
+    let client = features.remove("client").expect("a `client` feature");
+    let crates = package_crates();
+    let every_client: BTreeSet<String> =
+        crates.keys().map(|package| format!("tokuly-proto-{package}?/client")).collect();
     assert_eq!(
-        features.remove("client"),
-        Some(BTreeSet::new()),
-        "`client` gates the generated clients and enables no package"
+        client, every_client,
+        "`client` gates the generated clients of every package crate and enables no package"
     );
     let packages = proto_packages();
+    for (package, enables) in &features {
+        let own: BTreeSet<String> = enables.iter().filter(|item| item.starts_with("dep:")).cloned().collect();
+        let expected = if crates.contains_key(package) {
+            BTreeSet::from([format!("dep:tokuly-proto-{package}")])
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(own, expected, "feature `{package}` enables the package's crate and no other");
+    }
+    let features = feature_packages(&features);
     for (package, imports) in &packages {
         let enabled =
             features.get(package).unwrap_or_else(|| panic!("proto package `{package}` has no feature in Cargo.toml"));
@@ -84,4 +132,25 @@ fn the_feature_table_mirrors_the_proto_imports() {
     }
     let unknown: Vec<&String> = features.keys().filter(|feature| !packages.contains_key(*feature)).collect();
     assert!(unknown.is_empty(), "features without a proto package: {unknown:?}");
+}
+
+/// `realtime` is generated in `tokuly-proto` itself (see build.rs); every
+/// other package is a crate of its own.
+#[test]
+fn each_package_has_its_crate() {
+    let crates = package_crates();
+    for (package, imports) in proto_packages() {
+        if package == "realtime" {
+            assert!(!crates.contains_key(&package), "realtime is generated in tokuly-proto");
+            continue;
+        }
+        let dependencies =
+            crates.get(&package).unwrap_or_else(|| panic!("proto package `{package}` has no crate in packages/"));
+        assert_eq!(
+            *dependencies, imports,
+            "tokuly-proto-{package} must depend on exactly the package crates proto/tokuly/{package} imports"
+        );
+    }
+    let unknown: Vec<&String> = crates.keys().filter(|package| !proto_packages().contains_key(*package)).collect();
+    assert!(unknown.is_empty(), "package crates without a proto package: {unknown:?}");
 }

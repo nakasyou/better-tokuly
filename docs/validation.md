@@ -52,14 +52,12 @@ comparisons, patterns and fixed sets. About 350 move to the proto.
 - **Generated validators.** [`protovalidate-buffa`](https://github.com/mathematic-inc/protovalidate-buffa)
   (Apache-2.0 OR MIT) is protovalidate for buffa messages, owned and views; the other Rust ports
   (`prost-protovalidate`, `protify`) need prost. Its plugin compiles every rule, CEL included, to Rust:
-  no interpreter at run time, 2872/2872 conformance cases. `backend/crates/proto/build.rs` runs the
-  plugin's `scan` and `emit` on the descriptor set it already builds (no extra binary) and includes one
-  `.validate.rs` per package. Its buffa and connectrpc versions must match ours: pin it exactly and bump
-  it with buffa.
-  Only a request with a rule in it or below it gets a validator, with the messages it holds (its
-  validator calls theirs); the view of every other request of a service with rules gets an impl that
-  accepts it, and responses get nothing. A `tokuly-proto` test fails when a request let through that
-  way has a rule.
+  no interpreter at run time, 2872/2872 conformance cases. The build script of each package crate
+  (`backend/crates/proto/codegen`) runs the plugin's `scan` and `emit` on the descriptor set it already
+  builds (no extra binary) and includes the package's `.validate.rs`. Its buffa and connectrpc versions
+  must match ours: pin it exactly and bump it with buffa.
+  Every message of a package gets a validator: a request of another package may hold any of them, and
+  its validator calls theirs (#982).
 - **Enforced on entry.** `#[protovalidate_buffa::connect_impl]` on a service impl validates the request
   view before the handler runs, without an owned copy. A `tokuly-proto` test fails when a service of a
   package with rules lacks it.
@@ -113,4 +111,6 @@ comparisons, patterns and fixed sets. About 350 move to the proto.
   cost +31 % CPU in the pilot (298 → 392 s). The plugin writes an owned and a view impl for every message
   it is given, rules or not, so with every domain's rules (#742) validators only below rules cut the
   validators from 130k to 36k generated lines, CPU time 332 → 306 s (−8 %), wall 4:26 → 3:42, peak memory
-  14.9 → 14.5 GiB.
+  14.9 → 14.5 GiB. Since #982 every package is a crate of its own, which gives every message a validator
+  again (above) but compiles each package apart: the largest (`notes`) peaks at 2 GB, and a change to a
+  package recompiles only it and the packages importing it.
