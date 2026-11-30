@@ -229,10 +229,10 @@ def main():
         # Transformers 4.57.3-4.x can misclassify local, large-vocabulary BERT tokenizers.
         tokenizer_options["fix_mistral_regex"] = False
     tokenizer = AutoTokenizer.from_pretrained(str(args.model_dir), **tokenizer_options)
-    if torch.backends.mps.is_available():
-        device = torch.device("mps")
-    elif torch.cuda.is_available():
+    if torch.cuda.is_available():
         device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
     else:
         device = torch.device("cpu")
     model = AutoModelForSequenceClassification.from_pretrained(str(args.model_dir)).to(device).eval()
