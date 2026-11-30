@@ -17,7 +17,7 @@ From the project root, keep both the export and resulting checkpoint in a privat
 
 The export contains, at most, each eligible reader's latest click per article since opt-in and within the requested window (180 days by default). Each reader receives a fresh random ID for that export, and click times are rounded to the UTC day. Because exact same-day ordering is lost, `train.py` treats each event as available at UTC midnight and skips a click if its article's precise publication timestamp is later that day. Candidate availability and article-age features therefore use a day-start approximation. The export includes metadata only for articles clicked by that cohort, so its candidate catalog is not the full Tokuly feed. Keep the export and trained checkpoint private unless a separate review approves publishing derived artifacts. Neither file is copied into the repository by this workflow.
 
-The script uses Hugging Face Trainer, which selects Apple's MPS device when available, CUDA on supported Linux machines, or CPU otherwise. Pass `--cpu` to force CPU. The default model is `google-bert/bert-base-multilingual-cased`.
+The script uses Hugging Face Trainer, which selects Apple's MPS device when available, CUDA on supported Linux machines, or CPU otherwise. Pass `--cpu` to force CPU. The default model is `google-bert/bert-base-multilingual-cased`, pinned to Hub commit `3f076fdb1ab68d5b2880cb87a0886f315b8146f8`. Use `--model-revision` to select a different revision; use a commit SHA for reproducible custom-model runs. The chosen revision string is recorded in `metrics.json`.
 
 ## Public IDEA benchmark
 

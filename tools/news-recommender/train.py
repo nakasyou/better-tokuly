@@ -19,6 +19,8 @@ from torch.utils.data import Dataset
 from torchmetrics.retrieval import RetrievalMRR, RetrievalNormalizedDCG, RetrievalRecall
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, Trainer, TrainingArguments
 
+DEFAULT_MODEL = "google-bert/bert-base-multilingual-cased"
+DEFAULT_MODEL_REVISION = "3f076fdb1ab68d5b2880cb87a0886f315b8146f8"
 DEFAULT_AFFINITY_HALF_LIFE_DAYS = 30
 SERVING_POOL_SIZE = 500
 
@@ -405,7 +407,11 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help="operator-supplied source label for metrics.json; the input directory is not verified",
     )
-    parser.add_argument("--model", default="google-bert/bert-base-multilingual-cased")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument(
+        "--model-revision",
+        help="Hugging Face revision to train from; use a commit SHA for reproducible custom-model runs",
+    )
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "artifacts")
     parser.add_argument("--max-history", type=int, default=20)
     parser.add_argument("--max-length", type=int, default=256)
@@ -463,8 +469,14 @@ def main() -> None:
         raise ValueError("the dataset needs metadata, pre-cutoff history, and unseen post-cutoff interactions")
 
     args.output.mkdir(parents=True, exist_ok=True)
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
-    model = AutoModelForSequenceClassification.from_pretrained(args.model, num_labels=2)
+    model_revision = args.model_revision
+    if model_revision is None and args.model == DEFAULT_MODEL:
+        model_revision = DEFAULT_MODEL_REVISION
+    model_load_kwargs = {"revision": model_revision} if model_revision is not None else {}
+    tokenizer = AutoTokenizer.from_pretrained(args.model, **model_load_kwargs)
+    model = AutoModelForSequenceClassification.from_pretrained(
+        args.model, num_labels=2, **model_load_kwargs
+    )
     training_args = TrainingArguments(
         output_dir=str(args.output / "trainer-state"),
         num_train_epochs=args.epochs,
@@ -506,6 +518,7 @@ def main() -> None:
     report = {
         "dataset": args.dataset_source,
         "base_model": args.model,
+        "base_model_revision": model_revision,
         "device": str(training_args.device),
         "interaction_timestamp_precision": (
             "UTC day" if args.dataset_source == "tokuly-opt-in-export" else "as published by source"
